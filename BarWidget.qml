@@ -289,9 +289,8 @@ BarWidget {
               text: root.reading && root.reading.status === "ok"
                 ? Commons.I18n.formatNumber(Number(root.reading.level), root.reading.level < 100 ? 1 : 0) : "—"
               color: Commons.Color.popups.text
-              // Digits are about 0.73 of the font size: make them as tall as the icon.
               font.family: Style.font.family
-              font.pixelSize: Math.round(root.heroSize / 0.73)
+              font.pixelSize: Math.round(root.heroSize * 0.5)
               font.bold: true
             }
 
