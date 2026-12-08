@@ -25,6 +25,7 @@ BarWidget {
   property int changes: 0             // bumps on every slider change
   property int changesAtRead: 0
   property string savedPoints: ""
+  property string notice: ""          // shown in the card: notifications sit under it
   property real now: Date.now()
 
   readonly property int heroSize: Math.round(Style.font.display * 1.4)
@@ -55,7 +56,10 @@ BarWidget {
       stdout: StdioCollector {
         waitForEnd: true
         onStreamFinished: {
-          if (String(text).trim() === "running") root.pending = ""
+          if (String(text).trim() === "running") {
+            root.pending = ""
+            root.say(strings.t("running"))
+          }
           call.destroy()
         }
       }
@@ -69,6 +73,11 @@ BarWidget {
     pendingScreen = screen
     pendingTimeout.restart()
     service(action === "remember" ? ["rememberScreen", screen] : ["adjust"])
+  }
+
+  function say(text) {
+    notice = text
+    noticeTimer.restart()
   }
 
   function reset(screen) {
@@ -133,8 +142,8 @@ BarWidget {
     reading = data
     now = Date.now()
     if (fresh) {
-      // The "can't see" notification has buttons; get out of its way.
-      if (data.status === "cant-see" && pending === "adjust") close()
+      // The "can't see" notification has buttons, and would be under the card.
+      if (data.status === "cant-see") close()
       pending = ""
       // The screens are set just after the reading is recorded.
       levelsSoon.restart()
@@ -246,6 +255,12 @@ BarWidget {
   }
 
   Timer {
+    id: noticeTimer
+    interval: 5000
+    onTriggered: root.notice = ""
+  }
+
+  Timer {
     id: pendingTimeout
     interval: 20000
     onTriggered: root.pending = ""
@@ -324,6 +339,17 @@ BarWidget {
             }
           }
         }
+      }
+
+      Text {
+        textFormat: Text.PlainText
+        visible: root.notice !== ""
+        width: parent.width
+        wrapMode: Text.WordWrap
+        text: root.notice
+        color: Commons.Color.popups.text
+        font.family: Style.font.family
+        font.pixelSize: Style.font.body
       }
 
       Repeater {
