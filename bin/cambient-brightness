@@ -5,6 +5,8 @@ Usage:
   cambient-brightness adjust     read the room and set each screen
   cambient-brightness remember   save the current levels for the current light
   cambient-brightness dark       apply the dark-room levels without a reading
+  cambient-brightness curve      print each screen's curve, for the bar card
+  cambient-brightness reset      forget every remembered level (keeps a backup)
 
 Prints one JSON line describing what happened, for the shell plugin to show.
 """
@@ -27,55 +29,107 @@ LAST = os.path.join(
     os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
     "cambient-brightness", "last.json")  # shown by the bar widget
 
-DEFAULT_CURVE = [(1, 15), (8.5, 30), (100, 70), (1000, 100)]  # (level, percent)
+# Light levels are judged by ratio, so the checkpoints double each step.
+CHECKPOINTS = [2 ** i for i in range(11)]                   # 1 .. 1024
+BUILTIN = [15, 20, 25, 30, 40, 52, 63, 73, 82, 91, 100]     # percent at each
+FADE = (1, 1, 0.5)  # share of a correction kept 0, 1 and 2 checkpoints away
 DEFAULT_DARK = 10
-SAME_LIGHT = 1.5  # points within this factor of each other replace each other
 
 
-def log_level(level):
-    return math.log(max(level, 0.1))
+def position(level):
+    """Where a light level falls, counted in checkpoints (0 to 10)."""
+    return min(len(CHECKPOINTS) - 1, max(0.0, math.log2(max(level, 0.1))))
 
 
-def interpolate(x, points):
-    """Piecewise linear over sorted (x, y); flat beyond either end."""
-    if x <= points[0][0]:
-        return points[0][1]
-    for (x0, y0), (x1, y1) in zip(points, points[1:]):
-        if x <= x1:
-            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
-    return points[-1][1]
+def at(place, values):
+    """Linear between the two checkpoints around a position."""
+    low = min(int(place), len(values) - 2)
+    return values[low] + (values[low + 1] - values[low]) * (place - low)
 
 
-def default_percent(level):
-    return interpolate(log_level(level), [(log_level(l), p) for l, p in DEFAULT_CURVE])
+def clamp(percent):
+    return min(100, max(1, percent))
+
+
+def curve(points):
+    """One screen's percent at every checkpoint, given what it remembers.
+
+    A correction to the built-in curve blends into the next remembered one, and
+    fades out beyond the first and last. The result never falls as light rises.
+    """
+    known = {CHECKPOINTS.index(level): percent for level, percent in points}
+    if not known:
+        return list(BUILTIN)
+    first, last = min(known), max(known)
+    offsets = {i: percent - BUILTIN[i] for i, percent in known.items()}
+    values = []
+    for i in range(len(CHECKPOINTS)):
+        if i in known:
+            values.append(known[i])
+            continue
+        if first < i < last:
+            a = max(k for k in known if k < i)
+            b = min(k for k in known if k > i)
+            offset = offsets[a] + (offsets[b] - offsets[a]) * (i - a) / (b - a)
+        else:
+            end = first if i < first else last
+            distance = abs(i - end)
+            offset = offsets[end] * (FADE[distance] if distance < len(FADE) else 0)
+        values.append(clamp(BUILTIN[i] + offset))
+    for i in range(first + 1, len(values)):
+        ceiling = next((known[k] for k in sorted(known) if k >= i), 100)
+        values[i] = min(max(values[i], values[i - 1]), ceiling)
+    for i in range(first - 1, -1, -1):
+        values[i] = min(values[i], values[i + 1])
+    return values
 
 
 def target(level, points):
-    """The default curve, shifted so it passes through every remembered point."""
-    offset = 0
-    if points:
-        offsets = sorted((log_level(l), p - default_percent(l)) for l, p in points)
-        offset = interpolate(log_level(level), offsets)
-    return min(100, max(1, round(default_percent(level) + offset)))
+    return round(clamp(at(position(level), curve(points))))
 
 
 def add_point(points, level, percent):
-    """Add a point, dropping older ones it replaces or contradicts."""
+    """Remember a brightness at the checkpoint nearest this light.
+
+    The percent moves by as much as the built-in curve does between the actual
+    light and the checkpoint. Older points it contradicts are dropped.
+    """
+    place = position(level)
+    index = int(place + 0.5)
+    checkpoint = CHECKPOINTS[index]
+    moved = clamp(round(percent + BUILTIN[index] - at(place, BUILTIN), 1))
     kept = [
         [l, p] for l, p in points
-        if max(l, level) / max(min(l, level), 0.1) > SAME_LIGHT
-        and not (l < level and p > percent)
-        and not (l > level and p < percent)
+        if l != checkpoint
+        and not (l < checkpoint and p > moved)
+        and not (l > checkpoint and p < moved)
     ]
-    return sorted(kept + [[level, percent]])
+    return sorted(kept + [[checkpoint, moved]])
+
+
+def upgrade(config):
+    """Version 1 kept exact light levels; move them onto checkpoints."""
+    if config.get("version") == 1:
+        for saved in config["monitors"].values():
+            points = []
+            for level, percent in saved.get("points", []):
+                points = add_point(points, level, percent)
+            if points:
+                saved["points"] = points
+        config["version"] = 2
+    return config
+
+
+def empty():
+    return {"version": 2, "monitors": {}}
 
 
 def load():
     try:
         with open(CONFIG) as handle:
-            return json.load(handle)
+            return upgrade(json.load(handle))
     except FileNotFoundError:
-        return {"version": 1, "monitors": {}}
+        return empty()
 
 
 def save(config):
@@ -176,8 +230,40 @@ def remember():
             "screens": screens}
 
 
+def show_curve():
+    config = load()
+    screens = []
+    for name, description in monitors():
+        points = config["monitors"].get(description, {}).get("points", [])
+        screens.append({
+            "name": name,
+            "curve": [round(value) for value in curve(points)],
+            "remembered": sorted(CHECKPOINTS.index(level) for level, _ in points),
+        })
+    return {"result": "curve", "checkpoints": CHECKPOINTS, "builtin": BUILTIN,
+            "screens": screens}
+
+
+def reset():
+    try:
+        remembered = bool(load()["monitors"])
+    except ValueError:
+        remembered = True  # unreadable: set it aside and start again
+    if remembered:
+        os.replace(CONFIG, CONFIG + ".bak")
+        save(empty())
+    return {"result": "reset"}
+
+
 def main():
-    actions = {"adjust": adjust, "remember": remember, "dark": dark}
+    actions = {"adjust": adjust, "remember": remember, "dark": dark, "reset": reset}
+    if sys.argv[1:] == ["curve"]:  # read-only, so it need not wait for a reading
+        try:
+            print(json.dumps(show_curve()))
+            return 0
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            print(json.dumps({"result": "error", "message": str(error)[:200]}))
+            return 1
     if len(sys.argv) != 2 or sys.argv[1] not in actions:
         print(__doc__, file=sys.stderr)
         return 2

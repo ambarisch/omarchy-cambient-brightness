@@ -33,8 +33,21 @@ dark level** and **Cancel** buttons.
 
 If another program has the camera, nothing changes.
 
-Saved levels are in `~/.config/cambient-brightness/points.json`. Delete it to
-start over.
+### What remembering does
+
+Light is divided into checkpoints that double: 1, 2, 4, 8 and so on up to 1024
+(the meter's relative level, not lux). Each screen has a built-in brightness for
+every checkpoint.
+
+Remember snaps the current light to the nearest checkpoint, adjusting your
+brightness by as much as the built-in curve changes over that gap. Your
+correction applies fully there and one checkpoint either side, half at two, and
+not at all from three, unless another remembered checkpoint is nearer, in which
+case the two blend. A new point removes older ones that contradict it, so the
+curve never falls as the room gets brighter.
+
+Saved levels are in `~/.config/cambient-brightness/points.json`. **Reset memory**
+on the bar card clears them and keeps the old file as `points.json.bak`.
 
 ## Bar icon
 
@@ -42,8 +55,11 @@ start over.
 omarchy bar put io.github.ambarisch.cambient-brightness --section right
 ```
 
-Click the camera icon to see the last light reading, and **Read and adjust** to
-take a new one and set the screens. The last reading is kept in
+Click the camera icon to see the last light reading and a chart for each screen:
+the built-in curve dashed, yours solid, a dot on each remembered checkpoint, and
+an upright line at the last reading. **Read and adjust** takes a new reading and
+sets the screens, **Remember** saves their current brightness, and **Reset
+memory** forgets, after asking. The last reading is kept in
 `~/.local/state/cambient-brightness/last.json`.
 
 ## Camera privacy
@@ -91,7 +107,7 @@ Then delete the two lines from `~/.config/hypr/bindings.lua`.
 
 `bash tests/run.sh` runs offline against a stubbed camera and screens.
 
-After changing `Service.qml` or `i18n/`, run `omarchy restart shell`. A plugin
+After changing any QML or `i18n/` file, run `omarchy restart shell`. A plugin
 rescan does not pick up changes while the plugin folder is a symlink.
 
 ## License

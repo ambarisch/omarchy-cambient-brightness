@@ -21,7 +21,7 @@ Item {
     if (job.running) return "running"
     job.command = [root.cli, action]
     job.running = true
-    if (action !== "dark")
+    if (action === "adjust" || action === "remember")
       Quickshell.execDetached(["omarchy-osd", "-i", "brightness", "-m", strings.t("reading"), "-d", "5000"])
     return "started"
   }
@@ -54,6 +54,7 @@ Item {
     else if (data.result === "remembered")
       notify(strings.t(data.dark ? "remembered.dark" : "remembered").arg(summary(data.screens)))
     else if (data.result === "cant-see") askAboutDark()
+    else if (data.result === "reset") notify(strings.t("reset.done"))
     else if (data.result === "busy") notify(strings.t("busy"))
     else if (data.result !== "running") {
       if (data.message) console.warn("cambient-brightness: " + data.message)
@@ -75,5 +76,6 @@ Item {
     function adjust(): string { return root.start("adjust") }
     function remember(): string { return root.start("remember") }
     function dark(): string { return root.start("dark") }
+    function reset(): string { return root.start("reset") }
   }
 }

@@ -23,5 +23,14 @@
     "one": "%1 hour ago",
     "other": "%1 hours ago"
   },
-  "widget.refresh": "Read and adjust"
+  "widget.refresh": "Read and adjust",
+  "widget.remember": "Remember",
+  "widget.remember.tooltip": "Save the screens' current brightness for this light",
+  "widget.reset": "Reset memory",
+  "widget.reset.ask": "Forget every remembered level?",
+  "widget.reset.confirm": "Confirm",
+  "widget.chart.yours": "Yours",
+  "widget.chart.builtin": "Built-in (dashed)",
+  "widget.chart.axes": "Brightness % against light level",
+  "reset.done": "Remembered levels cleared."
 }

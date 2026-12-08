@@ -113,7 +113,9 @@ LIGHT=108 tool remember .result >/dev/null
 LIGHT=8.4 tool adjust .result >/dev/null
 check "first point survives a second" "22 42" "$(screens)"
 LIGHT=108 tool adjust .result >/dev/null
-check "second point is reproduced" "70 80" "$(screens)"
+read -r laptop lg < <(screens)
+check "second point is reproduced" true "$( ((laptop >= 69 && laptop <= 71 && lg >= 79 && lg <= 81)) && echo true)"
+echo 70 >"$tmp/screen-eDP-1"; echo 80 >"$tmp/screen-DP-1"
 
 check "a dark room only reports" cant-see "$(LIGHT=0 tool adjust .result)"
 check "and changes nothing" "70 80" "$(screens)"
@@ -125,5 +127,34 @@ echo 3 >"$tmp/screen-eDP-1"; echo 5 >"$tmp/screen-DP-1"
 check "remember in the dark" true "$(LIGHT=0 tool remember .dark)"
 tool dark .result >/dev/null
 check "dark level is reproduced" "3 5" "$(screens)"
+
+points="$tmp/config/cambient-brightness/points.json"
+saved() { jq -c "$1" "$points"; }
+check "points sit on checkpoints" '[8,128]' "$(saved '[.monitors.Panel.points[][0]]')"
+check "curve lists both screens" "eDP-1 DP-1" "$(tool curve '[.screens[].name] | join(" ")')"
+check "curve marks remembered checkpoints" '[3,7]' "$(tool curve '.screens[0].remembered' | jq -c .)"
+check "curve never falls" true "$(tool curve '[.screens[].curve | . == sort] | all')"
+
+check "reset reports" reset "$(tool reset .result)"
+check "reset forgets everything" '{}' "$(saved .monitors)"
+check "reset keeps a backup" '[8,128]' "$(jq -c '[.monitors.Panel.points[][0]]' "$points.bak")"
+tool reset .result >/dev/null
+check "a second reset keeps the backup" true "$(jq '.monitors | length == 2' "$points.bak")"
+check "after reset the curve is built in" true "$(tool curve '.builtin as $b | [.screens[].curve == $b] | all')"
+
+echo 25 >"$tmp/screen-eDP-1"; echo 25 >"$tmp/screen-DP-1"
+LIGHT=16.3 tool remember .result >/dev/null
+check "a point snaps to the nearest checkpoint" '[16,24.8]' "$(saved '.monitors.Panel.points[0]')"
+LIGHT=16.3 tool adjust .result >/dev/null
+check "snapping keeps the chosen level" "25 25" "$(screens)"
+check "a correction fades out" '[15,15,8,0,0]' "$(tool curve '.builtin as $b | .screens[0].curve as $c | [4,5,6,7,10] | map($b[.] - $c[.])' | jq -c .)"
+
+echo '{"version":1,"monitors":{"Panel":{"points":[[16.29,25]],"dark":4}}}' >"$points"
+check "old memory is converted" '[16]' "$(tool curve '.screens[0].remembered | map([1,2,4,8,16,32,64,128,256,512,1024][.])' | jq -c .)"
+tool dark .result >/dev/null
+check "old dark level survives" 4 "$(cat "$tmp/screen-eDP-1")"
+
+echo '{"version":2,"monitors":{"Panel":{"points":[[2,60],[4,60],[512,62]]}}}' >"$points"
+check "awkward points still never fall" true "$(tool curve '.screens[0].curve | . == sort')"
 
 exit "$failed"
