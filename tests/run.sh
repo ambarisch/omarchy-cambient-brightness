@@ -157,4 +157,21 @@ check "old dark level survives" 4 "$(cat "$tmp/screen-eDP-1")"
 echo '{"version":2,"monitors":{"Panel":{"points":[[2,60],[4,60],[512,62]]}}}' >"$points"
 check "awkward points still never fall" true "$(tool curve '.screens[0].curve | . == sort')"
 
+one() { "$root/bin/cambient-brightness" "$1" "$2" | jq -r "$3"; }
+tool reset .result >/dev/null
+echo 33 >"$tmp/screen-eDP-1"; echo 66 >"$tmp/screen-DP-1"
+check "levels reports each screen" '{"eDP-1":33,"DP-1":66}' "$(tool levels .levels | jq -c .)"
+check "remember one screen" "DP-1" "$(LIGHT=8.4 one remember DP-1 '[.screens[].name] | join(" ")')"
+check "only that screen is saved" '["LG"]' "$(saved '.monitors | keys')"
+LIGHT=8.4 tool remember .result >/dev/null
+check "reset one screen" DP-1 "$(one reset DP-1 .screen)"
+check "the other screen is kept" '["Panel"]' "$(saved '.monitors | keys')"
+check "one-screen reset backs up first" true "$(jq '.monitors | has("LG")' "$points.bak")"
+before=$(saved .)
+check "unknown monitor cannot be reset" error "$(one reset HDMI-9 .result)"
+check "unknown monitor cannot be remembered" error "$(LIGHT=8.4 one remember HDMI-9 .result)"
+check "and nothing changes" "$before" "$(saved .)"
+rm "$tmp/screen-DP-1"
+check "an uncontrollable screen is null" null "$(tool levels '.levels["DP-1"]')"
+
 exit "$failed"

@@ -8,12 +8,11 @@
   "action.cancel": "Cancel",
   "busy": "The camera is in use, so nothing was changed.",
   "error": "Could not adjust brightness.",
-  "widget.lastReading": "Last light reading",
   "widget.none": "No reading yet",
   "widget.cantSee": "Camera couldn't see",
   "widget.busy": "Camera was in use",
   "widget.error": "Reading failed",
-  "widget.relative": "Relative level, not lux · %1",
+  "widget.relative": "Relative light · %1",
   "widget.justNow": "just now",
   "widget.minutesAgo": {
     "one": "%1 minute ago",
@@ -24,13 +23,15 @@
     "other": "%1 hours ago"
   },
   "widget.refresh": "Read and adjust",
-  "widget.remember": "Remember",
-  "widget.remember.tooltip": "Save the screens' current brightness for this light",
-  "widget.reset": "Reset memory",
-  "widget.reset.ask": "Forget every remembered level?",
+  "widget.remember.tooltip": "Remember this brightness for this light",
   "widget.reset.confirm": "Confirm",
   "widget.chart.yours": "Yours",
   "widget.chart.builtin": "Built-in (dashed)",
   "widget.chart.axes": "Brightness % against light level",
-  "reset.done": "Remembered levels cleared."
+  "reset.done": "Remembered levels cleared.",
+  "widget.statusAge": "%1 · %2",
+  "widget.reset.tooltip": "Forget this screen's remembered levels",
+  "widget.reset.ask": "Forget this screen's remembered levels?",
+  "widget.noControl": "Brightness can't be controlled",
+  "reset.screen": "Remembered levels cleared for %1."
 }

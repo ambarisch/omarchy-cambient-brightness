@@ -5,8 +5,8 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Bar icon with a card showing the last light reading, each screen's brightness
-// curve, and buttons to adjust, remember and reset. Actions go through the
+// Bar icon with a card: the last light reading, then for each screen a brightness
+// slider, remember and reset, and its curve. Readings and memory go through the
 // service, so they behave exactly like the keybindings.
 BarWidget {
   id: root
@@ -16,11 +16,18 @@ BarWidget {
 
   property bool popupOpen: false
   property string pending: ""         // "adjust" or "remember" while reading
-  property bool confirmingReset: false
-  property var curves: null           // output of "cambient-brightness curve"
-  property string savedPoints: ""
+  property string pendingScreen: ""
+  property string confirmingReset: "" // screen being asked about
   property var reading: null          // { status, level, at } or null
+  property var curves: null           // output of "cambient-brightness curve"
+  property var levels: ({})           // screen name -> percent, null if fixed
+  property var queued: ({})           // screen name -> percent still to be set
+  property int changes: 0             // bumps on every slider change
+  property int changesAtRead: 0
+  property string savedPoints: ""
   property real now: Date.now()
+
+  readonly property bool applying: setJob.running || debounce.running || Object.keys(queued).length > 0
 
   readonly property string statePath:
     (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state")
@@ -33,17 +40,60 @@ BarWidget {
 
   function close() { popupOpen = false }
 
-  function read(action) {
-    if (pending !== "" || !bar) return
-    confirmingReset = false
-    pending = action
-    pendingTimeout.restart()
-    bar.run("omarchy-shell cambient-brightness " + action)
+  // Monitor names go as separate arguments, never through a shell.
+  function service(call) {
+    Quickshell.execDetached(["omarchy-shell", "cambient-brightness"].concat(call))
   }
 
-  function reset() {
-    confirmingReset = false
-    if (bar) bar.run("omarchy-shell cambient-brightness reset")
+  function read(action, screen) {
+    if (pending !== "") return
+    confirmingReset = ""
+    pending = action
+    pendingScreen = screen
+    pendingTimeout.restart()
+    service(action === "remember" ? ["rememberScreen", screen] : ["adjust"])
+  }
+
+  function reset(screen) {
+    confirmingReset = ""
+    service(["resetScreen", screen])
+  }
+
+  function showLevel(name, percent) {
+    var next = Object.assign({}, levels)
+    next[name] = Math.max(1, Math.min(100, Math.round(percent)))
+    levels = next
+    changes++
+    var waiting = Object.assign({}, queued)
+    waiting[name] = next[name]
+    queued = waiting
+  }
+
+  // One change at a time; whatever arrives meanwhile is collapsed to the latest.
+  function applyNext() {
+    var names = Object.keys(queued)
+    if (setJob.running || names.length === 0) return
+    var name = names[0]
+    var waiting = Object.assign({}, queued)
+    var percent = waiting[name]
+    delete waiting[name]
+    queued = waiting
+    setJob.command = ["omarchy-brightness-display", "--no-osd", "--monitor", name, percent + "%"]
+    setJob.running = true
+  }
+
+  function readLevels() {
+    if (!popupOpen || applying || levelsJob.running) return
+    changesAtRead = changes
+    levelsJob.running = true
+  }
+
+  function loadLevels(text) {
+    var data = null
+    try { data = JSON.parse(text) } catch (e) { return }
+    // A reading that started before a slider moved is already out of date.
+    if (data && data.result === "levels" && changes === changesAtRead && !applying)
+      levels = data.levels
   }
 
   function loadCurves(text) {
@@ -69,15 +119,9 @@ BarWidget {
       // The "can't see" notification has buttons; get out of its way.
       if (data.status === "cant-see" && pending === "adjust") close()
       pending = ""
+      // The screens are set just after the reading is recorded.
+      levelsSoon.restart()
     }
-  }
-
-  function headline() {
-    if (!reading) return strings.t("widget.none")
-    if (reading.status === "ok") return Commons.I18n.formatNumber(Number(reading.level), 1)
-    if (reading.status === "cant-see") return strings.t("widget.cantSee")
-    if (reading.status === "busy") return strings.t("widget.busy")
-    return strings.t("widget.error")
   }
 
   function age() {
@@ -89,13 +133,22 @@ BarWidget {
     return strings.tn("widget.hoursAgo", hours).arg(Commons.I18n.formatNumber(hours))
   }
 
+  function subtitle() {
+    if (!reading) return strings.t("widget.none")
+    if (reading.status === "ok") return strings.t("widget.relative").arg(age())
+    var key = reading.status === "cant-see" ? "widget.cantSee"
+      : reading.status === "busy" ? "widget.busy" : "widget.error"
+    return strings.t("widget.statusAge").arg(strings.t(key)).arg(age())
+  }
+
   onPopupOpenChanged: {
-    confirmingReset = false
+    confirmingReset = ""
     if (!popupOpen) return
     now = Date.now()
     state.reload()
     memory.reload()
     curveJob.running = true
+    readLevels()
   }
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -129,6 +182,26 @@ BarWidget {
     }
   }
 
+  Process {
+    id: levelsJob
+    command: [root.cli, "levels"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.loadLevels(String(text).trim())
+    }
+  }
+
+  Process {
+    id: setJob
+    onRunningChanged: if (!running) root.applyNext()
+  }
+
+  Timer {
+    id: debounce
+    interval: 180
+    onTriggered: root.applyNext()
+  }
+
   // The file is replaced on each reading, which a watch can miss. Poll only
   // while someone is looking or waiting.
   Timer {
@@ -136,6 +209,20 @@ BarWidget {
     repeat: true
     running: root.popupOpen || root.pending !== ""
     onTriggered: { root.now = Date.now(); state.reload(); memory.reload() }
+  }
+
+  // Brightness can also change from the keyboard while the card is open.
+  Timer {
+    interval: 5000
+    repeat: true
+    running: root.popupOpen
+    onTriggered: root.readLevels()
+  }
+
+  Timer {
+    id: levelsSoon
+    interval: 1500
+    onTriggered: root.readLevels()
   }
 
   Timer {
@@ -170,70 +257,172 @@ BarWidget {
     bar: root.bar
     owner: root
     open: root.popupOpen
-    contentWidth: popup.fittedContentWidth(Style.space(320))
+    contentWidth: popup.fittedContentWidth(Style.space(340))
     contentHeight: popup.fittedContentHeight(column.implicitHeight)
 
     Column {
       id: column
       width: parent.width
-      spacing: Style.space(8)
+      spacing: Style.space(10)
 
-      Text {
-        textFormat: Text.PlainText
-        text: strings.t("widget.lastReading")
-        color: Commons.Color.popups.text
-        opacity: 0.7
-        font.family: Style.font.family
-        font.pixelSize: Style.font.body
-      }
-
-      Text {
-        textFormat: Text.PlainText
+      PanelHero {
         width: parent.width
-        wrapMode: Text.WordWrap
-        text: root.headline()
-        color: Commons.Color.popups.text
-        font.family: Style.font.family
-        font.pixelSize: root.reading && root.reading.status === "ok" ? Style.font.body * 2 : Style.font.subtitle
-        font.bold: true
-      }
-
-      Text {
-        textFormat: Text.PlainText
-        width: parent.width
-        wrapMode: Text.WordWrap
-        visible: root.reading !== null
-        text: root.reading && root.reading.status === "ok"
-          ? strings.t("widget.relative").arg(root.age()) : root.age()
-        color: Commons.Color.popups.text
-        opacity: 0.7
-        font.family: Style.font.family
-        font.pixelSize: Style.font.body
+        title: strings.t("title")
+        meta: root.subtitle()
+        detail: root.reading && root.reading.status === "ok"
+          ? Commons.I18n.formatNumber(Number(root.reading.level), 1) : ""
+        foreground: Commons.Color.popups.text
+        iconComponent: Component {
+          CameraIcon {
+            width: Math.round(Style.font.display * 1.4)
+            height: width
+            color: Commons.Color.popups.text
+          }
+        }
       }
 
       Repeater {
         model: root.curves ? root.curves.screens : []
 
         Column {
+          id: screen
           required property var modelData
+          readonly property string name: modelData.name
+          readonly property var level: root.levels[name]   // undefined until read
           width: column.width
-          spacing: Style.space(4)
+          spacing: Style.space(6)
+
+          PanelSeparator { width: parent.width; foreground: Commons.Color.popups.text }
 
           Text {
             textFormat: Text.PlainText
-            text: modelData.name
+            text: screen.name
             color: Commons.Color.popups.text
             font.family: Style.font.family
             font.pixelSize: Style.font.body
             font.bold: true
           }
 
+          Row {
+            id: controls
+            width: parent.width
+            spacing: Style.space(8)
+            readonly property real middle: width - percent.width - keep.width - forget.width - spacing * 3
+
+            PanelSlider {
+              visible: screen.level !== null
+              enabled: screen.level !== undefined
+              width: controls.middle
+              anchors.verticalCenter: parent.verticalCenter
+              bar: root.bar
+              minimum: 1
+              maximum: 100
+              step: 1
+              integer: true
+              value: screen.level > 0 ? screen.level : 1
+              onMoved: function(v) { root.showLevel(screen.name, v); debounce.restart() }
+              onReleased: function(v) {
+                debounce.stop()
+                root.showLevel(screen.name, v)
+                root.applyNext()
+              }
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              visible: screen.level === null
+              width: controls.middle
+              anchors.verticalCenter: parent.verticalCenter
+              elide: Text.ElideRight
+              text: strings.t("widget.noControl")
+              color: Commons.Color.popups.text
+              opacity: 0.6
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+
+            Text {
+              id: percent
+              textFormat: Text.PlainText
+              width: Style.space(36)
+              anchors.verticalCenter: parent.verticalCenter
+              horizontalAlignment: Text.AlignRight
+              text: screen.level > 0 ? screen.level + "%" : "…"
+              opacity: screen.level === null ? 0 : 1
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+            }
+
+            PanelActionButton {
+              id: keep
+              anchors.verticalCenter: parent.verticalCenter
+              iconText: "󰆓"
+              tooltipText: strings.t("widget.remember.tooltip")
+              bordered: true
+              foreground: Commons.Color.popups.text
+              // Wait for a slider change to land, so what is saved is what shows.
+              enabled: screen.level > 0 && root.pending === "" && !root.applying
+              onClicked: root.read("remember", screen.name)
+            }
+
+            PanelActionButton {
+              id: forget
+              anchors.verticalCenter: parent.verticalCenter
+              iconText: "󰩺"
+              tooltipText: strings.t("widget.reset.tooltip")
+              bordered: true
+              foreground: Commons.Color.popups.text
+              onClicked: root.confirmingReset = screen.name
+            }
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            visible: root.pending === "remember" && root.pendingScreen === screen.name
+            text: strings.t("reading")
+            color: Commons.Color.popups.text
+            opacity: 0.7
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            visible: root.confirmingReset === screen.name
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: strings.t("widget.reset.ask")
+            color: Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+          }
+
+          Row {
+            visible: root.confirmingReset === screen.name
+            spacing: Style.space(8)
+
+            Button {
+              text: strings.t("widget.reset.confirm")
+              bordered: true
+              foreground: Commons.Color.popups.text
+              onClicked: root.reset(screen.name)
+            }
+
+            Button {
+              text: strings.t("action.cancel")
+              bordered: true
+              foreground: Commons.Color.popups.text
+              onClicked: root.confirmingReset = ""
+            }
+          }
+
           CurveChart {
             width: parent.width
             height: Style.space(96)
             builtin: root.curves.builtin
-            values: modelData.curve
-            remembered: modelData.remembered
+            values: screen.modelData.curve
+            remembered: screen.modelData.remembered
             checkpoints: root.curves.checkpoints
             marker: root.marker()
             foreground: Commons.Color.popups.text
@@ -255,64 +444,13 @@ BarWidget {
         font.pixelSize: Style.font.caption
       }
 
-      Row {
-        spacing: Style.space(8)
-
-        Button {
-          text: strings.t(root.pending === "adjust" ? "reading" : "widget.refresh")
-          iconText: "󰑐"
-          iconSpinning: root.pending === "adjust"
-          bordered: true
-          foreground: Commons.Color.popups.text
-          onClicked: root.read("adjust")
-        }
-
-        Button {
-          text: strings.t(root.pending === "remember" ? "reading" : "widget.remember")
-          iconText: "󰆓"
-          tooltipText: strings.t("widget.remember.tooltip")
-          bordered: true
-          foreground: Commons.Color.popups.text
-          onClicked: root.read("remember")
-        }
-      }
-
       Button {
-        visible: !root.confirmingReset
-        text: strings.t("widget.reset")
+        text: strings.t(root.pending === "adjust" ? "reading" : "widget.refresh")
+        iconText: "󰑐"
+        iconSpinning: root.pending === "adjust"
         bordered: true
         foreground: Commons.Color.popups.text
-        onClicked: root.confirmingReset = true
-      }
-
-      Text {
-        textFormat: Text.PlainText
-        visible: root.confirmingReset
-        width: parent.width
-        wrapMode: Text.WordWrap
-        text: strings.t("widget.reset.ask")
-        color: Commons.Color.popups.text
-        font.family: Style.font.family
-        font.pixelSize: Style.font.body
-      }
-
-      Row {
-        visible: root.confirmingReset
-        spacing: Style.space(8)
-
-        Button {
-          text: strings.t("widget.reset.confirm")
-          bordered: true
-          foreground: Commons.Color.popups.text
-          onClicked: root.reset()
-        }
-
-        Button {
-          text: strings.t("action.cancel")
-          bordered: true
-          foreground: Commons.Color.popups.text
-          onClicked: root.confirmingReset = false
-        }
+        onClicked: root.read("adjust", "")
       }
     }
   }

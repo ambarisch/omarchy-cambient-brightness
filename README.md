@@ -46,8 +46,8 @@ not at all from three, unless another remembered checkpoint is nearer, in which
 case the two blend. A new point removes older ones that contradict it, so the
 curve never falls as the room gets brighter.
 
-Saved levels are in `~/.config/cambient-brightness/points.json`. **Reset memory**
-on the bar card clears them and keeps the old file as `points.json.bak`.
+Saved levels are in `~/.config/cambient-brightness/points.json`. Resetting from
+the bar card keeps the old file as `points.json.bak`.
 
 ## Bar icon
 
@@ -55,11 +55,16 @@ on the bar card clears them and keeps the old file as `points.json.bak`.
 omarchy bar put io.github.ambarisch.cambient-brightness --section right
 ```
 
-Click the camera icon to see the last light reading and a chart for each screen:
-the built-in curve dashed, yours solid, a dot on each remembered checkpoint, and
-an upright line at the last reading. **Read and adjust** takes a new reading and
-sets the screens, **Remember** saves their current brightness, and **Reset
-memory** forgets, after asking. The last reading is kept in
+Click the camera icon to see the last light reading. Each screen then has:
+
+- a brightness slider;
+- **Remember** (disk icon), which saves that screen's brightness for the current
+  light;
+- **Reset** (bin icon), which forgets that screen's levels, after asking;
+- a chart: the built-in curve dashed, yours solid, a dot on each remembered
+  checkpoint, and an upright line at the last reading.
+
+**Read and adjust** takes a new reading and sets every screen. The last reading is kept in
 `~/.local/state/cambient-brightness/last.json`.
 
 ## Camera privacy

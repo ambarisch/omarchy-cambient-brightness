@@ -3,10 +3,13 @@
 
 Usage:
   cambient-brightness adjust     read the room and set each screen
-  cambient-brightness remember   save the current levels for the current light
+  cambient-brightness remember [monitor]
+                                 save the current levels for the current light
   cambient-brightness dark       apply the dark-room levels without a reading
   cambient-brightness curve      print each screen's curve, for the bar card
-  cambient-brightness reset      forget every remembered level (keeps a backup)
+  cambient-brightness levels     print each screen's current brightness
+  cambient-brightness reset [monitor]
+                                 forget remembered levels (keeps a backup)
 
 Prints one JSON line describing what happened, for the shell plugin to show.
 """
@@ -15,6 +18,7 @@ import fcntl
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -206,9 +210,18 @@ def dark():
     return apply(load(), None)
 
 
-def remember():
+def pick(monitor):
+    """Every connected screen, or just the one named."""
+    found = [(name, description) for name, description in monitors()
+             if monitor is None or name == monitor]
+    if not found:
+        raise ValueError("no such monitor")
+    return found
+
+
+def remember(monitor=None):
     # Read the screens first: they are what the user is looking at right now.
-    levels = [(name, description, brightness(name)) for name, description in monitors()]
+    levels = [(name, description, brightness(name)) for name, description in pick(monitor)]
     reading = measure()
     if reading["status"] not in ("ok", "cant-see"):
         return {"result": reading["status"], "message": reading.get("message", "")}
@@ -244,7 +257,21 @@ def show_curve():
             "screens": screens}
 
 
-def reset():
+def show_levels():
+    """None means the screen's brightness cannot be controlled."""
+    return {"result": "levels",
+            "levels": {name: brightness(name) for name, _ in monitors()}}
+
+
+def reset(monitor=None):
+    if monitor is not None:
+        [(_, description)] = pick(monitor)
+        config = load()
+        if description in config["monitors"]:
+            shutil.copyfile(CONFIG, CONFIG + ".bak")
+            del config["monitors"][description]
+            save(config)
+        return {"result": "reset", "screen": monitor}
     try:
         remembered = bool(load()["monitors"])
     except ValueError:
@@ -257,14 +284,17 @@ def reset():
 
 def main():
     actions = {"adjust": adjust, "remember": remember, "dark": dark, "reset": reset}
-    if sys.argv[1:] == ["curve"]:  # read-only, so it need not wait for a reading
+    args = sys.argv[1:]
+    views = {"curve": show_curve, "levels": show_levels}
+    if len(args) == 1 and args[0] in views:  # read-only: no need to wait for a reading
         try:
-            print(json.dumps(show_curve()))
+            print(json.dumps(views[args[0]]()))
             return 0
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             print(json.dumps({"result": "error", "message": str(error)[:200]}))
             return 1
-    if len(sys.argv) != 2 or sys.argv[1] not in actions:
+    most = 2 if args[:1] in (["remember"], ["reset"]) else 1  # may name a monitor
+    if not 1 <= len(args) <= most or args[0] not in actions:
         print(__doc__, file=sys.stderr)
         return 2
     with open(os.path.join(RUNTIME, "cambient-brightness.lock"), "w") as lock:
@@ -274,7 +304,7 @@ def main():
             print(json.dumps({"result": "running"}))
             return 0
         try:
-            result = actions[sys.argv[1]]()
+            result = actions[args[0]](*args[1:])
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             result = {"result": "error", "message": str(error)[:200]}
     print(json.dumps(result))

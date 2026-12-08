@@ -16,10 +16,10 @@ Item {
 
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
-  function start(action) {
+  function start(action, monitor) {
     // A second press while a reading is in progress is ignored.
     if (job.running) return "running"
-    job.command = [root.cli, action]
+    job.command = monitor ? [root.cli, action, monitor] : [root.cli, action]
     job.running = true
     if (action === "adjust" || action === "remember")
       Quickshell.execDetached(["omarchy-osd", "-i", "brightness", "-m", strings.t("reading"), "-d", "5000"])
@@ -54,7 +54,8 @@ Item {
     else if (data.result === "remembered")
       notify(strings.t(data.dark ? "remembered.dark" : "remembered").arg(summary(data.screens)))
     else if (data.result === "cant-see") askAboutDark()
-    else if (data.result === "reset") notify(strings.t("reset.done"))
+    else if (data.result === "reset")
+      notify(data.screen ? strings.t("reset.screen").arg(data.screen) : strings.t("reset.done"))
     else if (data.result === "busy") notify(strings.t("busy"))
     else if (data.result !== "running") {
       if (data.message) console.warn("cambient-brightness: " + data.message)
@@ -77,5 +78,7 @@ Item {
     function remember(): string { return root.start("remember") }
     function dark(): string { return root.start("dark") }
     function reset(): string { return root.start("reset") }
+    function rememberScreen(name: string): string { return root.start("remember", name) }
+    function resetScreen(name: string): string { return root.start("reset", name) }
   }
 }
