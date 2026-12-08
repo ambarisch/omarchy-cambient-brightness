@@ -37,6 +37,10 @@ else:
     low = int(min(mean, 255))
     frame = bytes(min(low + (i % 5) - 2, 255) for i in range(n))
 sys.stdout.buffer.write(frame * 16)
+touch = os.environ.get("TOUCH")  # name:percent, a user change during the reading
+if touch:
+    name, percent = touch.split(":")
+    open(os.environ["CTRL"] + "/../screen-" + name, "w").write(percent + "\n")
 EOF
 
 cat >"$tmp/stubs/hyprctl" <<'EOF'
@@ -124,7 +128,10 @@ check "pressing again does not confirm" cant-see "$(LIGHT=0 tool adjust .result)
 check "the dark button applies" adjusted "$(tool dark .result)"
 check "default dark level" "10 10" "$(screens)"
 echo 3 >"$tmp/screen-eDP-1"; echo 5 >"$tmp/screen-DP-1"
-check "remember in the dark" true "$(LIGHT=0 tool remember .dark)"
+before=$(cat "$tmp/config/cambient-brightness/points.json")
+check "remember in the dark asks first" true "$(LIGHT=0 tool remember '.result == "cant-see" and .remember')"
+check "and saves nothing" "$before" "$(cat "$tmp/config/cambient-brightness/points.json")"
+check "the save-dark button saves" true "$(tool remember-dark .dark)"
 tool dark .result >/dev/null
 check "dark level is reproduced" "3 5" "$(screens)"
 
@@ -155,6 +162,11 @@ tool dark .result >/dev/null
 check "old dark level survives" 4 "$(cat "$tmp/screen-eDP-1")"
 
 echo '{"version":2,"monitors":{"Panel":{"points":[[2,60],[4,60],[512,62]]}}}' >"$points"
+echo '{"version":2,"monitors":{"Panel":{"points":[[20,50],[3,10]]}}}' >"$points"
+check "off-grid points are snapped" '[4,16]' "$(tool curve '.screens[0].remembered | map([1,2,4,8,16,32,64,128,256,512,1024][.])' | jq -c .)"
+check "curve says which screens remember" "true false" "$(tool curve '[.screens[].hasMemory] | map(tostring) | join(" ")')"
+
+echo '{"version":2,"monitors":{"Panel":{"points":[[2,60],[4,60],[512,62]]}}}' >"$points"
 check "awkward points still never fall" true "$(tool curve '.screens[0].curve | . == sort')"
 
 one() { "$root/bin/cambient-brightness" "$1" "$2" | jq -r "$3"; }
@@ -171,6 +183,10 @@ before=$(saved .)
 check "unknown monitor cannot be reset" error "$(one reset HDMI-9 .result)"
 check "unknown monitor cannot be remembered" error "$(LIGHT=8.4 one remember HDMI-9 .result)"
 check "and nothing changes" "$before" "$(saved .)"
+tool reset .result >/dev/null
+echo 50 >"$tmp/screen-eDP-1"; echo 50 >"$tmp/screen-DP-1"
+check "a screen changed during the reading is kept" '["DP-1"]' "$(LIGHT=8.4 TOUCH=DP-1:77 tool adjust .kept | jq -c .)"
+check "the other screen is still adjusted" "31 77" "$(screens)"
 rm "$tmp/screen-DP-1"
 check "an uncontrollable screen is null" null "$(tool levels '.levels["DP-1"]')"
 

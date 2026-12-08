@@ -31,7 +31,15 @@ If the camera can't see, nothing changes. The camera gives the same picture for
 a closed privacy slider and an unlit room, so a notification asks, with **Use
 dark level** and **Cancel** buttons.
 
-If another program has the camera, nothing changes.
+Remembering when the camera can't see asks too, with **Save as dark level**,
+since saving a bright screen as the dark level by mistake is easy with the
+slider closed.
+
+If you change a screen's brightness while a reading is being taken, that screen
+keeps your choice.
+
+If another program has the camera, nothing changes. If a reading is already
+running, a notification says so.
 
 ### What remembering does
 

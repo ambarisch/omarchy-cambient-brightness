@@ -6,6 +6,8 @@ Usage:
   cambient-brightness remember [monitor]
                                  save the current levels for the current light
   cambient-brightness dark       apply the dark-room levels without a reading
+  cambient-brightness remember-dark [monitor]
+                                 save the current levels as the dark-room levels
   cambient-brightness curve      print each screen's curve, for the bar card
   cambient-brightness levels     print each screen's current brightness
   cambient-brightness reset [monitor]
@@ -112,15 +114,17 @@ def add_point(points, level, percent):
 
 
 def upgrade(config):
-    """Version 1 kept exact light levels; move them onto checkpoints."""
-    if config.get("version") == 1:
-        for saved in config["monitors"].values():
-            points = []
-            for level, percent in saved.get("points", []):
-                points = add_point(points, level, percent)
-            if points:
-                saved["points"] = points
-        config["version"] = 2
+    """Move points onto checkpoints: version 1 kept exact light levels, and a
+    hand-edited file may too."""
+    for saved in config["monitors"].values():
+        old = saved.get("points", [])
+        if all(level in CHECKPOINTS for level, _ in old):
+            continue
+        points = []
+        for level, percent in old:
+            points = add_point(points, float(level), float(percent))
+        saved["points"] = points
+    config["version"] = 2
     return config
 
 
@@ -185,24 +189,31 @@ def measure():
     return reading
 
 
-def apply(config, level):
-    """level None means the dark-room level."""
-    screens = []
+def apply(config, level, before=None):
+    """level None means the dark-room level. A screen whose brightness differs
+    from `before` was changed by the user meanwhile, and is left alone."""
+    screens, kept = [], []
     for name, description in monitors():
+        if before and before.get(name) is not None:
+            now = brightness(name)
+            if now is not None and now != before[name]:
+                kept.append(name)
+                continue
         saved = config["monitors"].get(description, {})
         percent = (saved.get("dark", DEFAULT_DARK) if level is None
                    else target(level, saved.get("points", [])))
         if brightness(name, percent) is not None:
             screens.append({"name": name, "percent": percent})
-    if not screens:
+    if not screens and not kept:
         return {"result": "error", "message": "no screen accepted a brightness change"}
-    return {"result": "adjusted", "dark": level is None, "screens": screens}
+    return {"result": "adjusted", "dark": level is None, "screens": screens, "kept": kept}
 
 
 def adjust():
+    before = {name: brightness(name) for name, _ in monitors()}
     reading = measure()
     if reading["status"] == "ok":
-        return apply(load(), reading["level"])
+        return apply(load(), reading["level"], before)
     return {"result": reading["status"], "message": reading.get("message", "")}
 
 
@@ -223,33 +234,43 @@ def remember(monitor=None):
     # Read the screens first: they are what the user is looking at right now.
     levels = [(name, description, brightness(name)) for name, description in pick(monitor)]
     reading = measure()
-    if reading["status"] not in ("ok", "cant-see"):
+    if reading["status"] == "cant-see":
+        # A covered lens looks like a dark room: only the user can say which.
+        return {"result": "cant-see", "remember": True, "monitor": monitor}
+    if reading["status"] != "ok":
         return {"result": reading["status"], "message": reading.get("message", "")}
+    return store(levels, lambda saved, percent: saved.update(
+        points=add_point(saved.get("points", []), reading["level"], percent)), False)
+
+
+def remember_dark(monitor=None):
+    levels = [(name, description, brightness(name)) for name, description in pick(monitor)]
+    return store(levels, lambda saved, percent: saved.update(dark=percent), True)
+
+
+def store(levels, change, dark):
     config = load()
     screens = []
     for name, description, percent in levels:
         if percent is None:
             continue
-        saved = config["monitors"].setdefault(description, {})
-        if reading["status"] == "ok":
-            saved["points"] = add_point(saved.get("points", []), reading["level"], percent)
-        else:
-            saved["dark"] = percent
+        change(config["monitors"].setdefault(description, {}), percent)
         screens.append({"name": name, "percent": percent})
     if not screens:
         return {"result": "error", "message": "could not read any screen's brightness"}
     save(config)
-    return {"result": "remembered", "dark": reading["status"] == "cant-see",
-            "screens": screens}
+    return {"result": "remembered", "dark": dark, "screens": screens}
 
 
 def show_curve():
     config = load()
     screens = []
     for name, description in monitors():
-        points = config["monitors"].get(description, {}).get("points", [])
+        saved = config["monitors"].get(description, {})
+        points = saved.get("points", [])
         screens.append({
             "name": name,
+            "hasMemory": bool(points) or "dark" in saved,
             "curve": [round(value) for value in curve(points)],
             "remembered": sorted(CHECKPOINTS.index(level) for level, _ in points),
         })
@@ -283,7 +304,8 @@ def reset(monitor=None):
 
 
 def main():
-    actions = {"adjust": adjust, "remember": remember, "dark": dark, "reset": reset}
+    actions = {"adjust": adjust, "remember": remember, "dark": dark, "reset": reset,
+               "remember-dark": remember_dark}
     args = sys.argv[1:]
     views = {"curve": show_curve, "levels": show_levels}
     if len(args) == 1 and args[0] in views:  # read-only: no need to wait for a reading
@@ -293,7 +315,7 @@ def main():
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             print(json.dumps({"result": "error", "message": str(error)[:200]}))
             return 1
-    most = 2 if args[:1] in (["remember"], ["reset"]) else 1  # may name a monitor
+    most = 2 if args[:1] in (["remember"], ["reset"], ["remember-dark"]) else 1  # may name a monitor
     if not 1 <= len(args) <= most or args[0] not in actions:
         print(__doc__, file=sys.stderr)
         return 2

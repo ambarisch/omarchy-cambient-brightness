@@ -33,5 +33,9 @@
   "widget.reset.tooltip": "Forget this screen's remembered levels",
   "widget.reset.ask": "Forget this screen's remembered levels?",
   "widget.noControl": "Brightness can't be controlled",
-  "reset.screen": "Remembered levels cleared for %1."
+  "reset.screen": "Remembered levels cleared for %1.",
+  "running": "Busy with another reading. Try again in a moment.",
+  "kept": "%1 kept (you changed it)",
+  "cantSee.remember": "Camera can't see: covered, or the room is dark. Save the current brightness as your dark-room level?",
+  "action.saveDark": "Save as dark level"
 }

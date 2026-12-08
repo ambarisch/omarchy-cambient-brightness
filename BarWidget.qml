@@ -41,9 +41,25 @@ BarWidget {
 
   function close() { popupOpen = false }
 
-  // Monitor names go as separate arguments, never through a shell.
+  // Monitor names go as separate arguments, never through a shell. The service
+  // answers "running" when it is busy and has said so; then stop waiting.
   function service(call) {
-    Quickshell.execDetached(["omarchy-shell", "cambient-brightness"].concat(call))
+    var job = serviceCall.createObject(root, { command: ["omarchy-shell", "cambient-brightness"].concat(call) })
+    job.running = true
+  }
+
+  Component {
+    id: serviceCall
+    Process {
+      id: call
+      stdout: StdioCollector {
+        waitForEnd: true
+        onStreamFinished: {
+          if (String(text).trim() === "running") root.pending = ""
+          call.destroy()
+        }
+      }
+    }
   }
 
   function read(action, screen) {
@@ -217,7 +233,10 @@ BarWidget {
     interval: 5000
     repeat: true
     running: root.popupOpen
-    onTriggered: root.readLevels()
+    onTriggered: {
+      root.readLevels()
+      if (!curveJob.running) curveJob.running = true
+    }
   }
 
   Timer {
@@ -399,6 +418,7 @@ BarWidget {
               tooltipText: strings.t("widget.reset.tooltip")
               bordered: true
               foreground: Commons.Color.popups.text
+              enabled: screen.modelData.hasMemory === true && root.pending === ""
               onClicked: root.confirmingReset = screen.name
             }
           }
