@@ -26,6 +26,8 @@ BarWidget {
   property int changesAtRead: 0
   property string savedPoints: ""
   property string notice: ""          // shown in the card: notifications sit under it
+  property string askDark: ""         // "adjust" or "remember" after the camera couldn't see
+  property string askScreen: ""
   property real now: Date.now()
 
   readonly property int heroSize: Math.round(Style.font.display * 1.4)
@@ -72,7 +74,14 @@ BarWidget {
     pending = action
     pendingScreen = screen
     pendingTimeout.restart()
-    service(action === "remember" ? ["rememberScreen", screen] : ["adjust"])
+    askDark = ""
+    service(action === "remember" ? ["cardRemember", screen] : ["cardAdjust"])
+  }
+
+  // The answer to "covered, or dark?" from inside the card.
+  function answerDark(yes) {
+    if (yes) service(askDark === "remember" ? ["cardRememberDark", askScreen] : ["cardDark"])
+    askDark = ""
   }
 
   function say(text) {
@@ -82,7 +91,7 @@ BarWidget {
 
   function reset(screen) {
     confirmingReset = ""
-    service(["resetScreen", screen])
+    service(["cardReset", screen])
   }
 
   function showLevel(name, percent) {
@@ -142,8 +151,11 @@ BarWidget {
     reading = data
     now = Date.now()
     if (fresh) {
-      // The "can't see" notification has buttons, and would be under the card.
-      if (data.status === "cant-see") close()
+      // Only the user knows whether the lens is covered or the room is dark.
+      if (data.status === "cant-see") {
+        askDark = pending
+        askScreen = pendingScreen
+      }
       pending = ""
       // The screens are set just after the reading is recorded.
       levelsSoon.restart()
@@ -169,6 +181,7 @@ BarWidget {
 
   onPopupOpenChanged: {
     confirmingReset = ""
+    askDark = ""
     if (!popupOpen) return
     now = Date.now()
     state.reload()
@@ -350,6 +363,41 @@ BarWidget {
         color: Commons.Color.popups.text
         font.family: Style.font.family
         font.pixelSize: Style.font.body
+      }
+
+      Column {
+        visible: root.askDark !== ""
+        width: parent.width
+        spacing: Style.space(6)
+
+        Text {
+          textFormat: Text.PlainText
+          width: parent.width
+          wrapMode: Text.WordWrap
+          text: root.askDark === "remember"
+            ? strings.t("widget.cantSee.remember").arg(root.askScreen) : strings.t("cantSee")
+          color: Commons.Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: Style.font.body
+        }
+
+        Row {
+          spacing: Style.space(8)
+
+          Button {
+            text: strings.t(root.askDark === "remember" ? "action.saveDark" : "action.dark")
+            bordered: true
+            foreground: Commons.Color.popups.text
+            onClicked: root.answerDark(true)
+          }
+
+          Button {
+            text: strings.t("action.cancel")
+            bordered: true
+            foreground: Commons.Color.popups.text
+            onClicked: root.answerDark(false)
+          }
+        }
       }
 
       Repeater {

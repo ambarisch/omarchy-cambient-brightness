@@ -16,13 +16,16 @@ Item {
 
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
-  function start(action, monitor) {
+  // fromCard: the bar card asked, and shows the outcome itself, since
+  // notifications are drawn under it.
+  function start(action, monitor, fromCard) {
     // A second key press of the same kind is ignored; anything else is told why.
     if (job.running) {
-      if (action + " " + (monitor || "") !== job.action) notify(strings.t("running"))
+      if (!fromCard && action + " " + (monitor || "") !== job.action) notify(strings.t("running"))
       return "running"
     }
     job.action = action + " " + (monitor || "")
+    job.fromCard = fromCard === true
     job.command = monitor ? [root.cli, action, monitor] : [root.cli, action]
     job.running = true
     if (action === "adjust" || action === "remember")
@@ -67,10 +70,10 @@ Item {
     if (data.result === "adjusted") osd(summary(data.screens, data.kept))
     else if (data.result === "remembered")
       notify(strings.t(data.dark ? "remembered.dark" : "remembered").arg(summary(data.screens)))
-    else if (data.result === "cant-see") askAboutDark(data)
+    else if (data.result === "cant-see") { if (!job.fromCard) askAboutDark(data) }
     else if (data.result === "reset")
       notify(data.screen ? strings.t("reset.screen").arg(data.screen) : strings.t("reset.done"))
-    else if (data.result === "busy") notify(strings.t("busy"))
+    else if (data.result === "busy") { if (!job.fromCard) notify(strings.t("busy")) }
     else if (data.result === "running") notify(strings.t("running"))
     else {
       if (data.message) console.warn("cambient-brightness: " + data.message)
@@ -81,6 +84,7 @@ Item {
   Process {
     id: job
     property string action: ""
+    property bool fromCard: false
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.report(String(text).trim())
@@ -98,5 +102,12 @@ Item {
     function resetScreen(name: string): string { return root.start("reset", name) }
     function rememberDark(): string { return root.start("remember-dark") }
     function rememberDarkScreen(name: string): string { return root.start("remember-dark", name) }
+
+    // For the bar card.
+    function cardAdjust(): string { return root.start("adjust", "", true) }
+    function cardDark(): string { return root.start("dark", "", true) }
+    function cardRemember(name: string): string { return root.start("remember", name, true) }
+    function cardRememberDark(name: string): string { return root.start("remember-dark", name, true) }
+    function cardReset(name: string): string { return root.start("reset", name, true) }
   }
 }
