@@ -1,0 +1,181 @@
+#!/usr/bin/python3 -I
+"""cambient-lightmeter: read the room's light level with a webcam.
+
+Prints one JSON line:
+  {"status": "ok", "level": 8.4, "exposure": 2500, "mean": 22.1}
+  {"status": "cant-see"}   covered lens, or too dark to tell which
+  {"status": "busy"}       another program has the camera
+  {"status": "error", "message": "..."}
+
+level is a relative number that depends on the camera. It is not lux.
+Frames are read from a pipe and never written to disk.
+
+Environment: CAMBIENT_DEVICE picks the camera (default: the first /dev/video*
+that offers manual exposure).
+"""
+
+import fcntl
+import glob
+import json
+import os
+import signal
+import subprocess
+import sys
+
+# (exposure in units of 0.1 ms, gain), least to most sensitive. The top step is
+# the main one: every dim or moderate room is read with the same setting, because
+# different settings do not agree exactly. It uses gain, not a longer exposure,
+# because long exposures take the camera many seconds to start.
+LADDER = [(10, 0), (39, 0), (156, 0), (625, 0), (625, 100)]
+START = LADDER.index((625, 100))
+GAIN_FACTOR = {0: 1, 100: 8}  # how much each gain setting multiplies a reading
+DIM, BRIGHT = 10, 90    # accept a frame whose mean falls in this band
+FLOOR = 4               # at or below this a frame is noise
+BLACK = 1.2             # what the sensor reads with no light
+FLAT = 0.8              # share of one value that marks a placeholder frame
+WHITE = 200             # a flat frame this bright is overexposed, not a placeholder
+FRAMES, KEEP = 8, 4     # capture FRAMES, measure the last KEEP
+WIDTH, HEIGHT = 64, 36
+CONTROLS = ["exposure_time_absolute", "gain", "exposure_dynamic_framerate",
+            "backlight_compensation", "gamma"]
+LOCKED = {"exposure_dynamic_framerate": 0, "backlight_compensation": 0,
+          "gamma": 100}
+
+
+class Busy(Exception):
+    pass
+
+
+def v4l2(device, *args):
+    return subprocess.run(["v4l2-ctl", "-d", device, *args], capture_output=True,
+                          text=True, timeout=10, check=True).stdout
+
+
+def get(device, name):
+    return int(v4l2(device, "-C", name).split(":")[1].split()[0])
+
+
+def put(device, name, value):
+    v4l2(device, "-c", f"{name}={value}")
+
+
+def controls_of(device):
+    listing = v4l2(device, "--list-ctrls")
+    return {line.split()[0] for line in listing.splitlines() if " 0x" in line}
+
+
+def find_camera():
+    chosen = os.environ.get("CAMBIENT_DEVICE")
+    devices = [chosen] if chosen else sorted(glob.glob("/dev/video*"))
+    for device in devices:
+        try:
+            names = controls_of(device)
+        except subprocess.SubprocessError:
+            continue
+        if {"auto_exposure", "exposure_time_absolute"} <= names:
+            return device, names
+    raise RuntimeError("no camera with manual exposure found")
+
+
+def in_use(device):
+    target = os.path.realpath(device)
+    for fd in glob.glob("/proc/[0-9]*/fd/*"):
+        try:
+            if os.readlink(fd) == target and int(fd.split("/")[2]) != os.getpid():
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def capture(device, exposure, gain, has_gain):
+    if in_use(device):
+        raise Busy
+    put(device, "exposure_time_absolute", exposure)
+    if has_gain:
+        put(device, "gain", gain)
+    data = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "v4l2",
+         "-video_size", "640x480", "-i", device, "-frames:v", str(FRAMES),
+         "-vf", f"scale={WIDTH}:{HEIGHT},format=gray", "-f", "rawvideo", "-"],
+        capture_output=True, timeout=40, check=True).stdout
+    pixels = data[-KEEP * WIDTH * HEIGHT:]
+    if len(pixels) < WIDTH * HEIGHT:
+        raise RuntimeError("camera returned no frames")
+    flat = max(pixels.count(v) for v in set(pixels)) / len(pixels)
+    mean = sum(pixels) / len(pixels)
+    return mean, flat > FLAT and mean < WHITE
+
+
+def search(device, has_gain):
+    """Walk the ladder until a frame lands in the usable band."""
+    ladder = LADDER if has_gain else [step for step in LADDER if step[1] == 0]
+    index, tried, usable = START, set(), []
+    while 0 <= index < len(ladder) and index not in tried:
+        tried.add(index)
+        exposure, gain = ladder[index]
+        mean, placeholder = capture(device, exposure, gain, has_gain)
+        if not placeholder and mean > FLOOR:
+            usable.append((exposure, gain, mean))
+            if DIM <= mean <= BRIGHT:
+                break
+        if placeholder or mean < DIM:
+            index += 1
+        else:
+            index -= 1
+    if not usable:
+        return {"status": "cant-see"}
+    exposure, gain, mean = min(usable, key=lambda r: max(DIM - r[2], r[2] - BRIGHT, 0))
+    level = (mean - BLACK) / (exposure * GAIN_FACTOR[gain]) * 1000
+    return {"status": "ok", "level": round(level, 2),
+            "exposure": exposure, "gain": gain, "mean": round(mean, 1)}
+
+
+def measure():
+    device, names = find_camera()
+    if "privacy" in names and get(device, "privacy"):
+        return {"status": "cant-see"}
+    if in_use(device):
+        return {"status": "busy"}
+    saved = {n: get(device, n) for n in CONTROLS if n in names}
+    saved_auto = get(device, "auto_exposure")
+    try:
+        put(device, "auto_exposure", 1)
+        for name, value in LOCKED.items():
+            if name in names:
+                put(device, name, value)
+        return search(device, "gain" in names)
+    except Busy:
+        return {"status": "busy"}
+    finally:
+        # Exposure time is only writable in manual mode, so the mode goes last.
+        for name, value in [("auto_exposure", 1), *saved.items(),
+                            ("auto_exposure", saved_auto)]:
+            try:
+                put(device, name, value)
+            except subprocess.SubprocessError as error:
+                print(f"could not restore {name}: {error}", file=sys.stderr)
+
+
+def main():
+    if sys.argv[1:] in (["-h"], ["--help"]):
+        print(__doc__)
+        return 0
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda *_: sys.exit(1))  # runs the finally blocks
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+    with open(os.path.join(runtime, "cambient-lightmeter.lock"), "w") as lock:
+        try:
+            # Two meters at once would save each other's locked settings.
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = measure()
+        except BlockingIOError:
+            result = {"status": "busy"}
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            result = {"status": "error", "message": str(error)[:200]}
+    print(json.dumps(result))
+    return 1 if result["status"] == "error" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

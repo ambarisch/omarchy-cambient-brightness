@@ -1,0 +1,129 @@
+#!/bin/bash
+# Offline tests: the camera, ffmpeg and the screens are all stubbed.
+set -uo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/stubs" "$tmp/run" "$tmp/config" "$tmp/ctrl"
+export PATH="$tmp/stubs:$PATH" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_STATE_HOME="$tmp/state" CTRL="$tmp/ctrl"
+export CAMBIENT_DEVICE="$tmp/video0"
+: >"$CAMBIENT_DEVICE"
+
+cat >"$tmp/stubs/v4l2-ctl" <<'EOF'
+#!/bin/bash
+case $3 in
+  --list-ctrls) for f in "$CTRL"/*; do echo "  ${f##*/} 0x00 (int) : value=0"; done ;;
+  -C) echo "$4: $(<"$CTRL/$4")" ;;
+  -c) echo "${4#*=}" >"$CTRL/${4%%=*}" ;;
+esac
+EOF
+
+# The scene: pixel = LIGHT * exposure / 1000 + 1.2, with the same grey
+# placeholder as the real camera when a frame would be nearly black.
+cat >"$tmp/stubs/ffmpeg" <<'EOF'
+#!/usr/bin/python3
+import os, sys
+exposure = int(open(os.environ["CTRL"] + "/exposure_time_absolute").read())
+gain = int(open(os.environ["CTRL"] + "/gain").read())
+open(os.environ["CTRL"] + "/../captures", "a").write(f"{exposure}/{gain}\n")
+mean = float(os.environ.get("LIGHT", "8.4")) * exposure * (8 if gain == 100 else 1) / 1000 + 1.2
+n = 64 * 36
+if mean >= 255:
+    frame = bytes([255]) * n
+elif mean < 4.5:
+    frame = bytes([41]) * n
+else:
+    low = int(min(mean, 255))
+    frame = bytes(min(low + (i % 5) - 2, 255) for i in range(n))
+sys.stdout.buffer.write(frame * 16)
+EOF
+
+cat >"$tmp/stubs/hyprctl" <<'EOF'
+#!/bin/bash
+echo '[{"name":"eDP-1","description":"Panel","disabled":false},{"name":"DP-1","description":"LG","disabled":false}]'
+EOF
+
+cat >"$tmp/stubs/omarchy-brightness-display" <<'EOF'
+#!/bin/bash
+[[ $1 == --no-osd ]] && shift
+if (( $# == 3 )); then echo "${3%\%}" >"$CTRL/../screen-$2"; else cat "$CTRL/../screen-$2"; fi
+EOF
+chmod +x "$tmp"/stubs/*
+
+reset_camera() {
+  local c
+  for c in auto_exposure:3 exposure_time_absolute:156 gain:0 exposure_dynamic_framerate:1 \
+    backlight_compensation:1 gamma:100 privacy:0; do
+    echo "${c#*:}" >"$CTRL/${c%:*}"
+  done
+  : >"$tmp/captures"
+}
+camera() { cat "$CTRL"/{auto_exposure,exposure_time_absolute,gain,exposure_dynamic_framerate,backlight_compensation,gamma} | xargs; }
+
+failed=0
+check() { # check <name> <expected> <actual>
+  if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; failed=1; fi
+}
+meter() { "$root/bin/cambient-lightmeter" | jq -r "$1"; }
+tool() { "$root/bin/cambient-brightness" "$1" | jq -r "$2"; }
+screens() { cat "$tmp/screen-eDP-1" "$tmp/screen-DP-1" | xargs; }
+
+reset_camera
+check "evening reads ok" ok "$(LIGHT=8.4 meter .status)"
+check "evening needs one capture" "625/100" "$(xargs <"$tmp/captures")"
+check "camera settings restored" "3 156 0 1 1 100" "$(camera)"
+reset_camera
+check "bright level is close" true "$(LIGHT=108 meter '.level > 100 and .level < 115')"
+check "bright steps down once" "625/100 625/0" "$(xargs <"$tmp/captures")"
+reset_camera
+check "daylight steps shorter" true "$(LIGHT=900 meter '.level > 850 and .level < 950')"
+reset_camera
+check "a fully white frame is not 'cannot see'" true "$(LIGHT=2000 meter '.status == "ok" and .level > 1800')"
+reset_camera
+check "dark cannot see" cant-see "$(LIGHT=0 meter .status)"
+check "dark gives up after one capture" "625/100" "$(xargs <"$tmp/captures")"
+check "dark restores settings" "3 156 0 1 1 100" "$(camera)"
+reset_camera
+echo 1 >"$CTRL/privacy"
+check "privacy control cannot see" cant-see "$(meter .status)"
+check "privacy takes no capture" "" "$(xargs <"$tmp/captures")"
+
+reset_camera
+exec {held}<"$CAMBIENT_DEVICE"
+# The descriptor is inherited by the meter itself, so hold it from a child too.
+sleep 30 <&$held & holder=$!
+exec {held}<&-
+check "camera in use is busy" busy "$(meter .status)"
+check "busy leaves settings alone" "3 156 0 1 1 100" "$(camera)"
+kill "$holder"; wait "$holder" 2>/dev/null
+
+echo 22 >"$tmp/screen-eDP-1"; echo 42 >"$tmp/screen-DP-1"
+check "remember saves" remembered "$(LIGHT=8.4 tool remember .result)"
+last() { jq -r "$1" "$tmp/state/cambient-brightness/last.json"; }
+check "the reading is recorded for the bar" true "$(last '.status == "ok" and .level > 8 and .at > 0')"
+echo 90 >"$tmp/screen-eDP-1"; echo 90 >"$tmp/screen-DP-1"
+check "adjust applies" adjusted "$(LIGHT=8.4 tool adjust .result)"
+check "remembered levels come back per screen" "22 42" "$(screens)"
+LIGHT=108 tool adjust .result >/dev/null
+read -r laptop lg < <(screens)
+check "brighter room means brighter screens" true "$( ((laptop > 22 && lg > 42)) && echo true)"
+echo 70 >"$tmp/screen-eDP-1"; echo 80 >"$tmp/screen-DP-1"
+LIGHT=108 tool remember .result >/dev/null
+LIGHT=8.4 tool adjust .result >/dev/null
+check "first point survives a second" "22 42" "$(screens)"
+LIGHT=108 tool adjust .result >/dev/null
+check "second point is reproduced" "70 80" "$(screens)"
+
+check "a dark room only reports" cant-see "$(LIGHT=0 tool adjust .result)"
+check "and changes nothing" "70 80" "$(screens)"
+check "cannot-see is recorded too" cant-see "$(last .status)"
+check "pressing again does not confirm" cant-see "$(LIGHT=0 tool adjust .result)"
+check "the dark button applies" adjusted "$(tool dark .result)"
+check "default dark level" "10 10" "$(screens)"
+echo 3 >"$tmp/screen-eDP-1"; echo 5 >"$tmp/screen-DP-1"
+check "remember in the dark" true "$(LIGHT=0 tool remember .dark)"
+tool dark .result >/dev/null
+check "dark level is reproduced" "3 5" "$(screens)"
+
+exit "$failed"

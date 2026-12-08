@@ -1,0 +1,199 @@
+#!/usr/bin/python3 -I
+"""cambient-brightness: set every screen's brightness from the room's light.
+
+Usage:
+  cambient-brightness adjust     read the room and set each screen
+  cambient-brightness remember   save the current levels for the current light
+  cambient-brightness dark       apply the dark-room levels without a reading
+
+Prints one JSON line describing what happened, for the shell plugin to show.
+"""
+
+import fcntl
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+METER = os.environ.get("CAMBIENT_METER", os.path.join(HERE, "cambient-lightmeter"))
+CONFIG = os.path.join(
+    os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+    "cambient-brightness", "points.json")
+RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+LAST = os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+    "cambient-brightness", "last.json")  # shown by the bar widget
+
+DEFAULT_CURVE = [(1, 15), (8.5, 30), (100, 70), (1000, 100)]  # (level, percent)
+DEFAULT_DARK = 10
+SAME_LIGHT = 1.5  # points within this factor of each other replace each other
+
+
+def log_level(level):
+    return math.log(max(level, 0.1))
+
+
+def interpolate(x, points):
+    """Piecewise linear over sorted (x, y); flat beyond either end."""
+    if x <= points[0][0]:
+        return points[0][1]
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        if x <= x1:
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    return points[-1][1]
+
+
+def default_percent(level):
+    return interpolate(log_level(level), [(log_level(l), p) for l, p in DEFAULT_CURVE])
+
+
+def target(level, points):
+    """The default curve, shifted so it passes through every remembered point."""
+    offset = 0
+    if points:
+        offsets = sorted((log_level(l), p - default_percent(l)) for l, p in points)
+        offset = interpolate(log_level(level), offsets)
+    return min(100, max(1, round(default_percent(level) + offset)))
+
+
+def add_point(points, level, percent):
+    """Add a point, dropping older ones it replaces or contradicts."""
+    kept = [
+        [l, p] for l, p in points
+        if max(l, level) / max(min(l, level), 0.1) > SAME_LIGHT
+        and not (l < level and p > percent)
+        and not (l > level and p < percent)
+    ]
+    return sorted(kept + [[level, percent]])
+
+
+def load():
+    try:
+        with open(CONFIG) as handle:
+            return json.load(handle)
+    except FileNotFoundError:
+        return {"version": 1, "monitors": {}}
+
+
+def save(config):
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    with open(CONFIG + ".tmp", "w") as handle:
+        json.dump(config, handle, indent=2)
+    os.replace(CONFIG + ".tmp", CONFIG)
+
+
+def monitors():
+    out = subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True,
+                         text=True, timeout=10, check=True).stdout
+    return [(m["name"], m.get("description") or m["name"])
+            for m in json.loads(out) if not m.get("disabled")]
+
+
+def brightness(name, percent=None):
+    """Read or set one screen. Returns None when the screen cannot be driven."""
+    command = ["omarchy-brightness-display", "--monitor", name]
+    if percent is not None:
+        command[1:1] = ["--no-osd"]
+        command.append(f"{percent}%")
+    done = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    if done.returncode != 0:
+        return None
+    if percent is not None:
+        return percent
+    value = done.stdout.strip()
+    return int(value) if value.isdigit() else None
+
+
+def record(reading):
+    entry = {"status": reading["status"], "at": time.time()}
+    if "level" in reading:
+        entry["level"] = reading["level"]
+    os.makedirs(os.path.dirname(LAST), exist_ok=True)
+    with open(LAST + ".tmp", "w") as handle:
+        json.dump(entry, handle)
+    os.replace(LAST + ".tmp", LAST)
+
+
+def measure():
+    done = subprocess.run([METER], capture_output=True, text=True, timeout=150)
+    try:
+        reading = json.loads(done.stdout)
+    except ValueError:
+        reading = {"status": "error", "message": done.stderr.strip()[-200:]}
+    record(reading)
+    return reading
+
+
+def apply(config, level):
+    """level None means the dark-room level."""
+    screens = []
+    for name, description in monitors():
+        saved = config["monitors"].get(description, {})
+        percent = (saved.get("dark", DEFAULT_DARK) if level is None
+                   else target(level, saved.get("points", [])))
+        if brightness(name, percent) is not None:
+            screens.append({"name": name, "percent": percent})
+    if not screens:
+        return {"result": "error", "message": "no screen accepted a brightness change"}
+    return {"result": "adjusted", "dark": level is None, "screens": screens}
+
+
+def adjust():
+    reading = measure()
+    if reading["status"] == "ok":
+        return apply(load(), reading["level"])
+    return {"result": reading["status"], "message": reading.get("message", "")}
+
+
+def dark():
+    return apply(load(), None)
+
+
+def remember():
+    # Read the screens first: they are what the user is looking at right now.
+    levels = [(name, description, brightness(name)) for name, description in monitors()]
+    reading = measure()
+    if reading["status"] not in ("ok", "cant-see"):
+        return {"result": reading["status"], "message": reading.get("message", "")}
+    config = load()
+    screens = []
+    for name, description, percent in levels:
+        if percent is None:
+            continue
+        saved = config["monitors"].setdefault(description, {})
+        if reading["status"] == "ok":
+            saved["points"] = add_point(saved.get("points", []), reading["level"], percent)
+        else:
+            saved["dark"] = percent
+        screens.append({"name": name, "percent": percent})
+    if not screens:
+        return {"result": "error", "message": "could not read any screen's brightness"}
+    save(config)
+    return {"result": "remembered", "dark": reading["status"] == "cant-see",
+            "screens": screens}
+
+
+def main():
+    actions = {"adjust": adjust, "remember": remember, "dark": dark}
+    if len(sys.argv) != 2 or sys.argv[1] not in actions:
+        print(__doc__, file=sys.stderr)
+        return 2
+    with open(os.path.join(RUNTIME, "cambient-brightness.lock"), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(json.dumps({"result": "running"}))
+            return 0
+        try:
+            result = actions[sys.argv[1]]()
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            result = {"result": "error", "message": str(error)[:200]}
+    print(json.dumps(result))
+    return 1 if result["result"] == "error" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

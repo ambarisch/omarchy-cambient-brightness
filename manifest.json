@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.ambarisch.cambient-brightness",
+  "name": "Cambient Brightness",
+  "version": "0.1.0",
+  "author": "ambarisch",
+  "license": "MIT",
+  "description": "Press a key to set every screen's brightness from the room light your webcam sees. No light sensor needed.",
+  "kinds": [
+    "service",
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Cambient Brightness",
+    "description": "Last light reading from the webcam, with a button to read again and set the screens",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

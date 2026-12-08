@@ -1,0 +1,79 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+
+// Runs bin/cambient-brightness on request and tells the user what happened.
+// Nothing runs, and the camera stays off, until a key press arrives over IPC.
+Item {
+  id: root
+
+  property var shell: null
+  property var manifest: null
+
+  readonly property string cli: decodeURIComponent(
+    Qt.resolvedUrl("bin/cambient-brightness").toString().replace(/^file:\/\//, ""))
+
+  Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
+  function start(action) {
+    // A second press while a reading is in progress is ignored.
+    if (job.running) return "running"
+    job.command = [root.cli, action]
+    job.running = true
+    if (action !== "dark")
+      Quickshell.execDetached(["omarchy-osd", "-i", "brightness", "-m", strings.t("reading"), "-d", "5000"])
+    return "started"
+  }
+
+  function summary(screens) {
+    return (screens || []).map(s => s.name + " " + Number(s.percent) + "%").join(" · ")
+  }
+
+  function osd(text) {
+    Quickshell.execDetached(["omarchy-osd", "-i", "brightness", "-m", text, "-d", "2500"])
+  }
+
+  function notify(body) {
+    Quickshell.execDetached(["omarchy-notification-send", "-g", "󰃠", strings.t("title"), body])
+  }
+
+  // Only the user knows whether the lens is covered or the room is dark.
+  function askAboutDark() {
+    Quickshell.execDetached(["omarchy-notification-send", "-g", "󰃠", "-u", "normal", "-t", "30000",
+      strings.t("title"), strings.t("cantSee"),
+      "--action", strings.t("action.dark"), "omarchy-shell", "cambient-brightness", "dark",
+      "--action", strings.t("action.cancel"), "true"])
+  }
+
+  function report(output) {
+    var data
+    try { data = JSON.parse(output) } catch (e) { data = { result: "error" } }
+
+    if (data.result === "adjusted") osd(summary(data.screens))
+    else if (data.result === "remembered")
+      notify(strings.t(data.dark ? "remembered.dark" : "remembered").arg(summary(data.screens)))
+    else if (data.result === "cant-see") askAboutDark()
+    else if (data.result === "busy") notify(strings.t("busy"))
+    else if (data.result !== "running") {
+      if (data.message) console.warn("cambient-brightness: " + data.message)
+      notify(strings.t("error"))
+    }
+  }
+
+  Process {
+    id: job
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.report(String(text).trim())
+    }
+  }
+
+  IpcHandler {
+    target: "cambient-brightness"
+
+    function adjust(): string { return root.start("adjust") }
+    function remember(): string { return root.start("remember") }
+    function dark(): string { return root.start("dark") }
+  }
+}

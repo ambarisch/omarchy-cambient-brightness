@@ -1,0 +1,27 @@
+{
+  "title": "Cambient Brightness",
+  "reading": "Reading the room…",
+  "remembered": "Saved for this light: %1",
+  "remembered.dark": "Saved as your dark-room level: %1",
+  "cantSee": "Camera can't see: covered, or the room is dark.",
+  "action.dark": "Use dark level",
+  "action.cancel": "Cancel",
+  "busy": "The camera is in use, so nothing was changed.",
+  "error": "Could not adjust brightness.",
+  "widget.lastReading": "Last light reading",
+  "widget.none": "No reading yet",
+  "widget.cantSee": "Camera couldn't see",
+  "widget.busy": "Camera was in use",
+  "widget.error": "Reading failed",
+  "widget.relative": "Relative level, not lux · %1",
+  "widget.justNow": "just now",
+  "widget.minutesAgo": {
+    "one": "%1 minute ago",
+    "other": "%1 minutes ago"
+  },
+  "widget.hoursAgo": {
+    "one": "%1 hour ago",
+    "other": "%1 hours ago"
+  },
+  "widget.refresh": "Read and adjust"
+}
