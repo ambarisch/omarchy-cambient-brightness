@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.ambarisch.cambient-brightness",
   "name": "Cambient Brightness",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "ambarisch",
   "license": "MIT",
   "description": "Press a key to set every screen's brightness from the room light your webcam sees. No light sensor needed.",
