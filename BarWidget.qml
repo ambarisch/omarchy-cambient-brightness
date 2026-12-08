@@ -27,6 +27,7 @@ BarWidget {
   property string savedPoints: ""
   property real now: Date.now()
 
+  readonly property int heroSize: Math.round(Style.font.display * 1.4)
   readonly property bool applying: setJob.running || debounce.running || Object.keys(queued).length > 0
 
   readonly property string statePath:
@@ -257,7 +258,7 @@ BarWidget {
     bar: root.bar
     owner: root
     open: root.popupOpen
-    contentWidth: popup.fittedContentWidth(Style.space(340))
+    contentWidth: popup.fittedContentWidth(Style.space(400))
     contentHeight: popup.fittedContentHeight(column.implicitHeight)
 
     Column {
@@ -268,15 +269,41 @@ BarWidget {
       PanelHero {
         width: parent.width
         title: strings.t("title")
-        meta: root.subtitle()
-        detail: root.reading && root.reading.status === "ok"
-          ? Commons.I18n.formatNumber(Number(root.reading.level), 1) : ""
+        meta: root.pending === "adjust" ? strings.t("reading") : root.subtitle()
         foreground: Commons.Color.popups.text
         iconComponent: Component {
           CameraIcon {
-            width: Math.round(Style.font.display * 1.4)
+            width: root.heroSize
             height: width
             color: Commons.Color.popups.text
+          }
+        }
+        // The light level, with the button that takes a new one beside it.
+        trailingControl: Component {
+          Row {
+            spacing: Style.space(8)
+
+            Text {
+              textFormat: Text.PlainText
+              anchors.verticalCenter: parent.verticalCenter
+              text: root.reading && root.reading.status === "ok"
+                ? Commons.I18n.formatNumber(Number(root.reading.level), root.reading.level < 100 ? 1 : 0) : "—"
+              color: Commons.Color.popups.text
+              // Digits are about 0.73 of the font size: make them as tall as the icon.
+              font.family: Style.font.family
+              font.pixelSize: Math.round(root.heroSize / 0.73)
+              font.bold: true
+            }
+
+            Button {
+              anchors.verticalCenter: parent.verticalCenter
+              iconText: "󰑐"
+              iconSpinning: root.pending === "adjust"
+              tooltipText: strings.t("widget.refresh")
+              bordered: true
+              foreground: Commons.Color.popups.text
+              onClicked: root.read("adjust", "")
+            }
           }
         }
       }
@@ -442,15 +469,6 @@ BarWidget {
         opacity: 0.6
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
-      }
-
-      Button {
-        text: strings.t(root.pending === "adjust" ? "reading" : "widget.refresh")
-        iconText: "󰑐"
-        iconSpinning: root.pending === "adjust"
-        bordered: true
-        foreground: Commons.Color.popups.text
-        onClicked: root.read("adjust", "")
       }
     }
   }

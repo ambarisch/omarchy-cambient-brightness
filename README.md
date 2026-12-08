@@ -55,7 +55,9 @@ the bar card keeps the old file as `points.json.bak`.
 omarchy bar put io.github.ambarisch.cambient-brightness --section right
 ```
 
-Click the camera icon to see the last light reading. Each screen then has:
+Click the camera icon to see the last light reading, with a button beside it
+(**Read and adjust**) that takes a new one and sets every screen. Each screen
+then has:
 
 - a brightness slider;
 - **Remember** (disk icon), which saves that screen's brightness for the current
@@ -64,7 +66,7 @@ Click the camera icon to see the last light reading. Each screen then has:
 - a chart: the built-in curve dashed, yours solid, a dot on each remembered
   checkpoint, and an upright line at the last reading.
 
-**Read and adjust** takes a new reading and sets every screen. The last reading is kept in
+The last reading is kept in
 `~/.local/state/cambient-brightness/last.json`.
 
 ## Camera privacy

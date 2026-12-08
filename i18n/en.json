@@ -12,7 +12,7 @@
   "widget.cantSee": "Camera couldn't see",
   "widget.busy": "Camera was in use",
   "widget.error": "Reading failed",
-  "widget.relative": "Relative light · %1",
+  "widget.relative": "Light · %1",
   "widget.justNow": "just now",
   "widget.minutesAgo": {
     "one": "%1 minute ago",
