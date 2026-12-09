@@ -41,10 +41,6 @@ Item {
     return parts.join(" · ")
   }
 
-  function osd(text) {
-    Quickshell.execDetached(["omarchy-osd", "-i", "brightness", "-m", text, "-d", "2500"])
-  }
-
   function notify(body) {
     Quickshell.execDetached(["omarchy-notification-send", "-g", "󰃠", strings.t("title"), body])
   }
@@ -69,7 +65,11 @@ Item {
     var data
     try { data = JSON.parse(output) } catch (e) { data = { result: "error" } }
 
-    if (data.result === "adjusted") osd(summary(data.screens, data.kept))
+    // "Reading the room" is an OSD; it makes way for the answer.
+    if (job.action.indexOf("adjust") === 0 || job.action.indexOf("remember ") === 0)
+      Quickshell.execDetached(["omarchy-shell", "-q", "osd", "close"])
+
+    if (data.result === "adjusted") notify(summary(data.screens, data.kept))
     else if (data.result === "remembered")
       notify(strings.t(data.dark ? "remembered.dark" : "remembered").arg(summary(data.screens)))
     else if (data.result === "cant-see") askAboutDark(data)
