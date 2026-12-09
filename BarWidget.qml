@@ -16,7 +16,6 @@ BarWidget {
 
   property bool popupOpen: false
   property string pending: ""         // "adjust" or "remember" while reading
-  property string pendingScreen: ""
   property string confirmingReset: "" // screen being asked about
   property var reading: null          // { status, level, at } or null
   property var curves: null           // output of "cambient-brightness curve"
@@ -79,6 +78,8 @@ BarWidget {
 
   function finished(action, screen, output) {
     pending = ""
+    if (action === "adjust" || action === "remember")
+      Quickshell.execDetached(["omarchy-shell", "-q", "osd", "close"])
     var data
     try { data = JSON.parse(output) } catch (e) { data = { result: "error" } }
     if (data.result === "adjusted") { say(summary(data.screens, data.kept)); levelsSoon.restart() }
@@ -95,9 +96,10 @@ BarWidget {
     if (pending !== "") return
     confirmingReset = ""
     pending = action
-    pendingScreen = screen
     pendingTimeout.restart()
     askDark = ""
+    // The same on-screen display the keyboard shows.
+    Quickshell.execDetached(["omarchy-osd", "-i", "brightness", "-m", strings.t("reading"), "-d", "5000"])
     run(action, screen)
   }
 
@@ -343,7 +345,7 @@ BarWidget {
       PanelHero {
         width: parent.width
         title: strings.t("title")
-        meta: root.pending === "adjust" ? strings.t("reading") : root.subtitle()
+        meta: root.subtitle()
         foreground: Commons.Color.popups.text
         iconComponent: Component {
           CameraIcon {
@@ -511,16 +513,6 @@ BarWidget {
               enabled: screen.modelData.hasMemory === true && root.pending === ""
               onClicked: root.confirmingReset = screen.name
             }
-          }
-
-          Text {
-            textFormat: Text.PlainText
-            visible: root.pending === "remember" && root.pendingScreen === screen.name
-            text: strings.t("reading")
-            color: Commons.Color.popups.text
-            opacity: 0.7
-            font.family: Style.font.family
-            font.pixelSize: Style.font.caption
           }
 
           Text {
