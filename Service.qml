@@ -33,9 +33,14 @@ Item {
     return "started"
   }
 
+  // The built-in panel is named here so it follows the language.
+  function shown(screen) {
+    return screen.builtIn ? strings.t("builtIn") : (screen.label || screen.name)
+  }
+
   function summary(screens, kept) {
-    var parts = (screens || []).map(s => s.name + " " + Number(s.percent) + "%")
-    parts = parts.concat((kept || []).map(name => strings.t("kept").arg(name)))
+    var parts = (screens || []).map(s => shown(s) + " " + Number(s.percent) + "%")
+    parts = parts.concat((kept || []).map(s => strings.t("kept").arg(shown(s))))
     return parts.join(" · ")
   }
 
@@ -72,7 +77,7 @@ Item {
       notify(strings.t(data.dark ? "remembered.dark" : "remembered").arg(summary(data.screens)))
     else if (data.result === "cant-see") { if (!job.fromCard) askAboutDark(data) }
     else if (data.result === "reset")
-      notify(data.screen ? strings.t("reset.screen").arg(data.screen) : strings.t("reset.done"))
+      notify(data.screen ? strings.t("reset.screen").arg(shown(data)) : strings.t("reset.done"))
     else if (data.result === "busy") { if (!job.fromCard) notify(strings.t("busy")) }
     else if (data.result === "running") notify(strings.t("running"))
     else {

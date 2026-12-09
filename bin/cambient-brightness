@@ -20,6 +20,7 @@ import fcntl
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -147,11 +148,41 @@ def save(config):
     os.replace(CONFIG + ".tmp", CONFIG)
 
 
-def monitors():
+def connected():
     out = subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True,
                          text=True, timeout=10, check=True).stdout
-    return [(m["name"], m.get("description") or m["name"])
-            for m in json.loads(out) if not m.get("disabled")]
+    return [m for m in json.loads(out) if not m.get("disabled")]
+
+
+def monitors():
+    return [(m["name"], m.get("description") or m["name"]) for m in connected()]
+
+
+def describe():
+    """How to show each screen, by connector name.
+
+    The built-in panel is flagged so the interface can name it in the user's
+    language. Others are called by model (or make, when the model is only a
+    code), with the connector added to tell identical monitors apart. The
+    connector stays the identifier everywhere else.
+    """
+    info = {}
+    for m in connected():
+        name = m["name"]
+        built_in = name.startswith(("eDP-", "LVDS-", "DSI-"))
+        model = (m.get("model") or "").strip()
+        if built_in:
+            label = ""
+        elif model and not re.fullmatch(r"(0x)?[0-9a-f]+", model, re.I):
+            label = model
+        else:
+            label = (m.get("make") or "").strip() or name
+        info[name] = {"name": name, "label": label, "builtIn": built_in}
+    labels = [s["label"] for s in info.values()]
+    for name, shown in info.items():
+        if shown["label"] and labels.count(shown["label"]) > 1:
+            shown["label"] += f" ({name})"
+    return info
 
 
 def brightness(name, percent=None):
@@ -193,17 +224,18 @@ def apply(config, level, before=None):
     """level None means the dark-room level. A screen whose brightness differs
     from `before` was changed by the user meanwhile, and is left alone."""
     screens, kept = [], []
+    info = describe()
     for name, description in monitors():
         if before and before.get(name) is not None:
             now = brightness(name)
             if now is not None and now != before[name]:
-                kept.append(name)
+                kept.append(info[name])
                 continue
         saved = config["monitors"].get(description, {})
         percent = (saved.get("dark", DEFAULT_DARK) if level is None
                    else target(level, saved.get("points", [])))
         if brightness(name, percent) is not None:
-            screens.append({"name": name, "percent": percent})
+            screens.append({**info[name], "percent": percent})
     if not screens and not kept:
         return {"result": "error", "message": "no screen accepted a brightness change"}
     return {"result": "adjusted", "dark": level is None, "screens": screens, "kept": kept}
@@ -250,12 +282,13 @@ def remember_dark(monitor=None):
 
 def store(levels, change, dark):
     config = load()
+    info = describe()
     screens = []
     for name, description, percent in levels:
         if percent is None:
             continue
         change(config["monitors"].setdefault(description, {}), percent)
-        screens.append({"name": name, "percent": percent})
+        screens.append({**info[name], "percent": percent})
     if not screens:
         return {"result": "error", "message": "could not read any screen's brightness"}
     save(config)
@@ -264,12 +297,13 @@ def store(levels, change, dark):
 
 def show_curve():
     config = load()
+    info = describe()
     screens = []
     for name, description in monitors():
         saved = config["monitors"].get(description, {})
         points = saved.get("points", [])
         screens.append({
-            "name": name,
+            **info[name],
             "hasMemory": bool(points) or "dark" in saved,
             "curve": [round(value) for value in curve(points)],
             "remembered": sorted(CHECKPOINTS.index(level) for level, _ in points),
@@ -292,7 +326,9 @@ def reset(monitor=None):
             shutil.copyfile(CONFIG, CONFIG + ".bak")
             del config["monitors"][description]
             save(config)
-        return {"result": "reset", "screen": monitor}
+        shown = describe()[monitor]
+        return {"result": "reset", "screen": monitor,
+                "label": shown["label"], "builtIn": shown["builtIn"]}
     try:
         remembered = bool(load()["monitors"])
     except ValueError:

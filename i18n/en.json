@@ -38,5 +38,6 @@
   "kept": "%1 kept (you changed it)",
   "cantSee.remember": "Camera can't see: covered, or the room is dark. Save the current brightness as your dark-room level?",
   "action.saveDark": "Save as dark level",
-  "widget.cantSee.remember": "Camera can't see: covered, or the room is dark. Save %1's current brightness as its dark-room level?"
+  "widget.cantSee.remember": "Camera can't see: covered, or the room is dark. Save %1's current brightness as its dark-room level?",
+  "builtIn": "Built-in Display"
 }

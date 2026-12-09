@@ -64,6 +64,10 @@ the bar card keeps the old file as `points.json.bak`.
 omarchy bar put io.github.ambarisch.cambient-brightness --section right
 ```
 
+Screens are named as Omarchy's Display panel names them: "Built-in Display" for
+the laptop panel, otherwise the monitor's model (with the connector added when
+two monitors share a model). Commands still take connector names such as `DP-1`.
+
 Click the camera icon to see the last light reading, with a button beside it
 (**Read and adjust**) that takes a new one and sets every screen. Each screen
 then has:

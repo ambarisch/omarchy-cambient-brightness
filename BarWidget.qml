@@ -84,6 +84,17 @@ BarWidget {
     askDark = ""
   }
 
+  function shown(screen) {
+    return screen.builtIn ? strings.t("builtIn") : (screen.label || screen.name)
+  }
+
+  function labelOf(name) {
+    var screens = curves ? curves.screens : []
+    for (var i = 0; i < screens.length; i++)
+      if (screens[i].name === name) return shown(screens[i])
+    return name
+  }
+
   function say(text) {
     notice = text
     noticeTimer.restart()
@@ -375,7 +386,7 @@ BarWidget {
           width: parent.width
           wrapMode: Text.WordWrap
           text: root.askDark === "remember"
-            ? strings.t("widget.cantSee.remember").arg(root.askScreen) : strings.t("cantSee")
+            ? strings.t("widget.cantSee.remember").arg(root.labelOf(root.askScreen)) : strings.t("cantSee")
           color: Commons.Color.popups.text
           font.family: Style.font.family
           font.pixelSize: Style.font.body
@@ -415,7 +426,7 @@ BarWidget {
 
           Text {
             textFormat: Text.PlainText
-            text: screen.name
+            text: root.shown(screen.modelData)
             color: Commons.Color.popups.text
             font.family: Style.font.family
             font.pixelSize: Style.font.body

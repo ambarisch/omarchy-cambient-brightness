@@ -45,7 +45,8 @@ EOF
 
 cat >"$tmp/stubs/hyprctl" <<'EOF'
 #!/bin/bash
-echo '[{"name":"eDP-1","description":"Panel","disabled":false},{"name":"DP-1","description":"LG","disabled":false}]'
+[[ -n ${HYPR_JSON:-} ]] && { echo "$HYPR_JSON"; exit; }
+echo '[{"name":"eDP-1","make":"Chimei Innolux Corporation","model":"N140HCA-EAC","description":"Panel","disabled":false},{"name":"DP-1","make":"LG Electronics","model":"LG HDR 4K","description":"LG","disabled":false}]'
 EOF
 
 cat >"$tmp/stubs/omarchy-brightness-display" <<'EOF'
@@ -138,6 +139,16 @@ check "dark level is reproduced" "3 5" "$(screens)"
 points="$tmp/config/cambient-brightness/points.json"
 saved() { jq -c "$1" "$points"; }
 check "points sit on checkpoints" '[8,128]' "$(saved '[.monitors.Panel.points[][0]]')"
+check "the built-in panel is flagged, not named" "true" "$(tool curve '.screens[0].builtIn')"
+check "an external screen is called by model" "LG HDR 4K" "$(tool curve '.screens[1].label')"
+shown() { HYPR_JSON="$1" tool curve '[.screens[].label] | join("|")'; }
+check "a code-only model falls back to the make" "LG Electronics" \
+  "$(shown '[{"name":"DP-1","make":"LG Electronics","model":"0x000764AA","description":"x","disabled":false}]')"
+check "no model or make falls back to the connector" "DP-1" \
+  "$(shown '[{"name":"DP-1","make":"","model":"","description":"x","disabled":false}]')"
+check "identical monitors are told apart" "LG HDR 4K (DP-1)|LG HDR 4K (DP-2)" \
+  "$(shown '[{"name":"DP-1","model":"LG HDR 4K","description":"a","disabled":false},{"name":"DP-2","model":"LG HDR 4K","description":"b","disabled":false}]')"
+check "results carry the label too" "Panel LG HDR 4K" "$(LIGHT=8.4 tool adjust '[.screens[] | (.label | if . == "" then "Panel" else . end)] | join(" ")')"
 check "curve lists both screens" "eDP-1 DP-1" "$(tool curve '[.screens[].name] | join(" ")')"
 check "curve marks remembered checkpoints" '[3,7]' "$(tool curve '.screens[0].remembered' | jq -c .)"
 check "curve never falls" true "$(tool curve '[.screens[].curve | . == sort] | all')"
@@ -185,7 +196,7 @@ check "unknown monitor cannot be remembered" error "$(LIGHT=8.4 one remember HDM
 check "and nothing changes" "$before" "$(saved .)"
 tool reset .result >/dev/null
 echo 50 >"$tmp/screen-eDP-1"; echo 50 >"$tmp/screen-DP-1"
-check "a screen changed during the reading is kept" '["DP-1"]' "$(LIGHT=8.4 TOUCH=DP-1:77 tool adjust .kept | jq -c .)"
+check "a screen changed during the reading is kept" '["DP-1"]' "$(LIGHT=8.4 TOUCH=DP-1:77 tool adjust '[.kept[].name]' | jq -c .)"
 check "the other screen is still adjusted" "31 77" "$(screens)"
 rm "$tmp/screen-DP-1"
 check "an uncontrollable screen is null" null "$(tool levels '.levels["DP-1"]')"
