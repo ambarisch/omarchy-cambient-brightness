@@ -26,6 +26,7 @@ BarWidget {
   property int changesAtRead: 0
   property string savedPoints: ""
   property string notice: ""          // shown in the card: notifications sit under it
+  property string noticeText: ""      // kept while the notice fades out
   property string askDark: ""         // "adjust" or "remember" after the camera couldn't see
   property string askScreen: ""
   property real now: Date.now()
@@ -122,6 +123,7 @@ BarWidget {
 
   function say(text) {
     notice = text
+    noticeText = text
     noticeTimer.restart()
   }
 
@@ -379,17 +381,6 @@ BarWidget {
         }
       }
 
-      Text {
-        textFormat: Text.PlainText
-        visible: root.notice !== ""
-        width: parent.width
-        wrapMode: Text.WordWrap
-        text: root.notice
-        color: Commons.Color.popups.text
-        font.family: Style.font.family
-        font.pixelSize: Style.font.body
-      }
-
       Column {
         visible: root.askDark !== ""
         width: parent.width
@@ -587,6 +578,80 @@ BarWidget {
         opacity: 0.6
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
+      }
+    }
+
+    // A notice drawn over the card, the way a notification is, so that nothing
+    // below it moves.
+    BorderSurface {
+      id: toast
+      readonly property bool shown: root.notice !== ""
+      z: 10
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      anchors.leftMargin: Style.space(4)
+      anchors.rightMargin: Style.space(4)
+      anchors.bottomMargin: Style.space(4)
+      implicitHeight: toastRow.implicitHeight + Style.space(10) * 2
+      height: implicitHeight
+      radius: Style.cornerRadius
+      color: Commons.Color.notifications.background
+      borderSpec: Border.surfaceSpec("notifications", "border", Commons.Color.notifications.border,
+                                     Math.max(1, Style.space(2)))
+      opacity: shown ? 1 : 0
+      scale: shown ? 1 : 0.97
+      visible: opacity > 0
+
+      Behavior on opacity { NumberAnimation { duration: Style.duration(toast.shown ? 180 : 120); easing.type: Easing.OutCubic } }
+      Behavior on scale {
+        NumberAnimation { duration: Style.duration(180); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+      }
+
+      MouseArea { anchors.fill: parent; onClicked: root.notice = "" }
+
+      Row {
+        id: toastRow
+        x: Style.space(12)
+        width: parent.width - Style.space(12) * 2
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Style.space(12)
+
+        Text {
+          textFormat: Text.PlainText
+          anchors.verticalCenter: parent.verticalCenter
+          text: "󰃠"
+          color: Commons.Color.notifications.text
+          font.family: Style.font.family
+          font.pixelSize: Style.font.displayLarge
+        }
+
+        Column {
+          width: parent.width - x - Style.space(12)
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: Style.space(3)
+
+          Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            elide: Text.ElideRight
+            text: strings.t("title")
+            color: Commons.Color.notifications.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.title
+            font.bold: true
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: root.noticeText
+            color: Qt.darker(Commons.Color.notifications.text, 1.15)
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+          }
+        }
       }
     }
   }
