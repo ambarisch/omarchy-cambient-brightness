@@ -39,8 +39,9 @@ If you change a screen's brightness while a reading is being taken, that screen
 keeps your choice.
 
 If another program has the camera, nothing changes. If a reading is already
-running, a notification says so. From the bar card, these questions and notices
-appear inside the card instead, because notifications are drawn under it.
+running, a notification says so. The bar card runs its own actions and shows every result, question and
+notice inside the card, because notifications are drawn under it; keys still
+use notifications.
 
 ### What remembering does
 

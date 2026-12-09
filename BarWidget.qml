@@ -44,28 +44,50 @@ BarWidget {
 
   function close() { popupOpen = false }
 
-  // Monitor names go as separate arguments, never through a shell. The service
-  // answers "running" when it is busy and has said so; then stop waiting.
-  function service(call) {
-    var job = serviceCall.createObject(root, { command: ["omarchy-shell", "cambient-brightness"].concat(call) })
+  // The card runs the tool itself and shows the outcome itself: notifications
+  // are drawn under the card. Screen names go as separate arguments, never
+  // through a shell; the tool takes its own lock, so keys and card cannot clash.
+  function run(action, screen) {
+    var command = [root.cli, action]
+    if (screen) command.push(screen)
+    var job = tool.createObject(root, { command: command, action: action, screen: screen || "" })
     job.running = true
   }
 
   Component {
-    id: serviceCall
+    id: tool
     Process {
       id: call
+      property string action: ""
+      property string screen: ""
       stdout: StdioCollector {
         waitForEnd: true
         onStreamFinished: {
-          if (String(text).trim() === "running") {
-            root.pending = ""
-            root.say(strings.t("running"))
-          }
+          root.finished(call.action, call.screen, String(text).trim())
           call.destroy()
         }
       }
     }
+  }
+
+  function summary(screens, kept) {
+    var parts = (screens || []).map(s => shown(s) + " " + Number(s.percent) + "%")
+    parts = parts.concat((kept || []).map(s => strings.t("kept").arg(shown(s))))
+    return parts.join(" · ")
+  }
+
+  function finished(action, screen, output) {
+    pending = ""
+    var data
+    try { data = JSON.parse(output) } catch (e) { data = { result: "error" } }
+    if (data.result === "adjusted") { say(summary(data.screens, data.kept)); levelsSoon.restart() }
+    else if (data.result === "remembered")
+      say(strings.t(data.dark ? "remembered.dark" : "remembered").arg(summary(data.screens)))
+    else if (data.result === "cant-see") { askDark = action; askScreen = screen }   // covered, or dark?
+    else if (data.result === "reset") say(strings.t("reset.screen").arg(shown(data)))
+    else if (data.result === "busy") say(strings.t("busy"))
+    else if (data.result === "running") say(strings.t("running"))
+    else say(strings.t("error"))
   }
 
   function read(action, screen) {
@@ -75,13 +97,16 @@ BarWidget {
     pendingScreen = screen
     pendingTimeout.restart()
     askDark = ""
-    service(action === "remember" ? ["cardRemember", screen] : ["cardAdjust"])
+    run(action, screen)
   }
 
   // The answer to "covered, or dark?" from inside the card.
   function answerDark(yes) {
-    if (yes) service(askDark === "remember" ? ["cardRememberDark", askScreen] : ["cardDark"])
+    var action = askDark, screen = askScreen
     askDark = ""
+    if (!yes) return
+    if (action === "remember") run("remember-dark", screen)
+    else run("dark", "")
   }
 
   function shown(screen) {
@@ -102,7 +127,7 @@ BarWidget {
 
   function reset(screen) {
     confirmingReset = ""
-    service(["cardReset", screen])
+    run("reset", screen)
   }
 
   function showLevel(name, percent) {
@@ -158,19 +183,8 @@ BarWidget {
     var data = null
     try { data = JSON.parse(text) } catch (e) { return }
     if (!data || typeof data.at !== "number") return
-    var fresh = pending !== "" && (!reading || data.at !== reading.at)
     reading = data
     now = Date.now()
-    if (fresh) {
-      // Only the user knows whether the lens is covered or the room is dark.
-      if (data.status === "cant-see") {
-        askDark = pending
-        askScreen = pendingScreen
-      }
-      pending = ""
-      // The screens are set just after the reading is recorded.
-      levelsSoon.restart()
-    }
   }
 
   function age() {
