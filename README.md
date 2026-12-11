@@ -7,12 +7,12 @@ Works with the laptop panel and with external monitors that accept DDC/CI.
 
 ## Install
 
-While the plugin is local only:
-
 ```bash
-ln -s ~/Projects/omarchy-cambient-brightness ~/.config/omarchy/plugins/ambarisch.cambient-brightness
-omarchy plugin enable ambarisch.cambient-brightness
+omarchy plugin add https://github.com/ambarisch/omarchy-cambient-brightness.git --enable
 ```
+
+Omarchy asks you to confirm, and which section of the bar should get the camera
+icon.
 
 Add the keys to `~/.config/hypr/bindings.lua`:
 
@@ -60,6 +60,8 @@ Saved levels are in `~/.config/cambient-brightness/points.json`. Resetting from
 the bar card keeps the old file as `points.json.bak`.
 
 ## Bar icon
+
+To move the icon to another section of the bar:
 
 ```bash
 omarchy bar put ambarisch.cambient-brightness --section right
@@ -114,17 +116,32 @@ One ASUS ExpertBook webcam, indoors. The exposure range and the handling of dark
 frames may need tuning for other cameras. Daylight and a window in view have not
 been tested.
 
+## Update
+
+```bash
+omarchy plugin update ambarisch.cambient-brightness
+omarchy restart shell
+```
+
 ## Remove
 
 ```bash
-omarchy plugin disable ambarisch.cambient-brightness
-rm ~/.config/omarchy/plugins/ambarisch.cambient-brightness
-rm -r ~/.config/cambient-brightness ~/.local/state/cambient-brightness
+omarchy plugin remove ambarisch.cambient-brightness
+rm -rf ~/.config/cambient-brightness ~/.local/state/cambient-brightness
 ```
 
-Then delete the two lines from `~/.config/hypr/bindings.lua`.
+The second line deletes your remembered levels. Then delete the two lines from
+`~/.config/hypr/bindings.lua`.
 
 ## Development
+
+To run the plugin from a local clone, link it into the plugins folder:
+
+```bash
+git clone https://github.com/ambarisch/omarchy-cambient-brightness.git
+ln -s "$PWD/omarchy-cambient-brightness" ~/.config/omarchy/plugins/ambarisch.cambient-brightness
+omarchy plugin enable ambarisch.cambient-brightness
+```
 
 `bash tests/run.sh` runs offline against a stubbed camera and screens.
 
