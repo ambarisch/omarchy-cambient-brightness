@@ -10,8 +10,8 @@ Works with the laptop panel and with external monitors that accept DDC/CI.
 While the plugin is local only:
 
 ```bash
-ln -s ~/Work/omarchy-cambient-brightness ~/.config/omarchy/plugins/io.github.ambarisch.cambient-brightness
-omarchy plugin enable io.github.ambarisch.cambient-brightness
+ln -s ~/Projects/omarchy-cambient-brightness ~/.config/omarchy/plugins/ambarisch.cambient-brightness
+omarchy plugin enable ambarisch.cambient-brightness
 ```
 
 Add the keys to `~/.config/hypr/bindings.lua`:
@@ -62,7 +62,7 @@ the bar card keeps the old file as `points.json.bak`.
 ## Bar icon
 
 ```bash
-omarchy bar put io.github.ambarisch.cambient-brightness --section right
+omarchy bar put ambarisch.cambient-brightness --section right
 ```
 
 Screens are named as Omarchy's Display panel names them: "Built-in Display" for
@@ -117,8 +117,8 @@ been tested.
 ## Remove
 
 ```bash
-omarchy plugin disable io.github.ambarisch.cambient-brightness
-rm ~/.config/omarchy/plugins/io.github.ambarisch.cambient-brightness
+omarchy plugin disable ambarisch.cambient-brightness
+rm ~/.config/omarchy/plugins/ambarisch.cambient-brightness
 rm -r ~/.config/cambient-brightness ~/.local/state/cambient-brightness
 ```
 

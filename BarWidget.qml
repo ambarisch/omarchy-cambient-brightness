@@ -10,7 +10,7 @@ import qs.Ui
 // service, so they behave exactly like the keybindings.
 BarWidget {
   id: root
-  moduleName: "io.github.ambarisch.cambient-brightness"
+  moduleName: "ambarisch.cambient-brightness"
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
